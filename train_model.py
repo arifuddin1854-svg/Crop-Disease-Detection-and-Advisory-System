@@ -1,0 +1,400 @@
+"""
+CNN Model Training Script for Crop Disease Detection and Advisory System.
+
+Trains a Convolutional Neural Network (MobileNetV2 transfer learning or custom CNN)
+using TensorFlow/Keras on the dataset stored in `dataset/<class_name>/`, evaluates
+it on a stratified validation split, and saves:
+  - model/crop_disease_model.h5
+  - model/class_names.json
+  - model/model_metadata.json (real training/validation metrics & config)
+  - model/training_history.png
+
+Usage:
+    python train_model.py
+    python train_model.py --epochs 10 --img-size 160 --arch mobilenetv2
+    python train_model.py --epochs 15 --arch custom
+"""
+
+import argparse
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Dict, List, Tuple
+
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+import numpy as np
+import tensorflow as tf
+from tensorflow.keras import layers, models
+from tensorflow.keras.callbacks import EarlyStopping, ModelCheckpoint, ReduceLROnPlateau
+
+
+def build_mobilenet_cnn(
+    img_size: Tuple[int, int], num_classes: int
+) -> tf.keras.Model:
+    """Build a MobileNetV2-based CNN classifier with data augmentation."""
+    data_augmentation = tf.keras.Sequential(
+        [
+            layers.RandomFlip("horizontal_and_vertical"),
+            layers.RandomRotation(0.15),
+            layers.RandomZoom(0.1),
+        ],
+        name="data_augmentation",
+    )
+
+    base_model = tf.keras.applications.MobileNetV2(
+        input_shape=(img_size[0], img_size[1], 3),
+        include_top=False,
+        weights="imagenet",
+    )
+    # Freeze base initially; unfreeze top layers for fine-tuning
+    base_model.trainable = True
+    for layer in base_model.layers[:-30]:
+        layer.trainable = False
+
+    inputs = layers.Input(shape=(img_size[0], img_size[1], 3))
+    x = data_augmentation(inputs)
+    x = base_model(x, training=False)
+    x = layers.GlobalAveragePooling2D()(x)
+    x = layers.BatchNormalization()(x)
+    x = layers.Dropout(0.35)(x)
+    x = layers.Dense(192, activation="relu")(x)
+    x = layers.Dropout(0.25)(x)
+    outputs = layers.Dense(num_classes, activation="softmax")(x)
+
+    model = models.Model(inputs, outputs, name="CropDiseaseMobileNetCNN")
+    model.compile(
+        optimizer=tf.keras.optimizers.Adam(learning_rate=3e-4),
+        loss="sparse_categorical_crossentropy",
+        metrics=["accuracy"],
+    )
+    return model
+
+
+def build_custom_cnn(
+    img_size: Tuple[int, int], num_classes: int
+) -> tf.keras.Model:
+    """Build a multi-block Convolutional Neural Network from scratch."""
+    model = models.Sequential(
+        [
+            layers.Input(shape=(img_size[0], img_size[1], 3)),
+            layers.RandomFlip("horizontal_and_vertical"),
+            layers.RandomRotation(0.15),
+            layers.RandomZoom(0.1),
+
+            layers.Conv2D(32, (3, 3), padding="same", activation="relu"),
+            layers.BatchNormalization(),
+            layers.MaxPooling2D((2, 2)),
+
+            layers.Conv2D(64, (3, 3), padding="same", activation="relu"),
+            layers.BatchNormalization(),
+            layers.MaxPooling2D((2, 2)),
+
+            layers.Conv2D(128, (3, 3), padding="same", activation="relu"),
+            layers.BatchNormalization(),
+            layers.MaxPooling2D((2, 2)),
+
+            layers.Conv2D(256, (3, 3), padding="same", activation="relu"),
+            layers.BatchNormalization(),
+            layers.GlobalAveragePooling2D(),
+
+            layers.Dropout(0.4),
+            layers.Dense(192, activation="relu"),
+            layers.Dropout(0.3),
+            layers.Dense(num_classes, activation="softmax"),
+        ],
+        name="CropDiseaseCustomCNN",
+    )
+    model.compile(
+        optimizer=tf.keras.optimizers.Adam(learning_rate=1e-3),
+        loss="sparse_categorical_crossentropy",
+        metrics=["accuracy"],
+    )
+    return model
+
+
+def compute_f1_summary(
+    y_true: List[int], y_pred: List[int], num_classes: int
+) -> Tuple[float, float]:
+    """Compute macro and weighted F1 scores using pure NumPy."""
+    y_true_arr = np.asarray(y_true, dtype=np.int64)
+    y_pred_arr = np.asarray(y_pred, dtype=np.int64)
+    f1_scores = []
+    supports = []
+    for cls_idx in range(num_classes):
+        tp = int(np.sum((y_true_arr == cls_idx) & (y_pred_arr == cls_idx)))
+        fp = int(np.sum((y_true_arr != cls_idx) & (y_pred_arr == cls_idx)))
+        fn = int(np.sum((y_true_arr == cls_idx) & (y_pred_arr != cls_idx)))
+        support = int(np.sum(y_true_arr == cls_idx))
+        denom = (2 * tp) + fp + fn
+        f1 = (2.0 * tp / denom) if denom > 0 else 0.0
+        f1_scores.append(f1)
+        supports.append(support)
+
+    macro_f1 = float(np.mean(f1_scores)) if f1_scores else 0.0
+    total_support = sum(supports)
+    weighted_f1 = (
+        float(sum(f * s for f, s in zip(f1_scores, supports)) / total_support)
+        if total_support > 0
+        else 0.0
+    )
+    return macro_f1, weighted_f1
+
+
+def save_training_plot(history: tf.keras.callbacks.History, output_path: Path) -> None:
+    """Save accuracy and loss curves to disk."""
+    acc = history.history.get("accuracy", [])
+    val_acc = history.history.get("val_accuracy", [])
+    loss = history.history.get("loss", [])
+    val_loss = history.history.get("val_loss", [])
+    epochs_range = range(1, len(acc) + 1)
+
+    fig, axes = plt.subplots(1, 2, figsize=(12, 4.5))
+
+    axes[0].plot(epochs_range, acc, label="Train Accuracy", marker="o")
+    axes[0].plot(epochs_range, val_acc, label="Validation Accuracy", marker="s")
+    axes[0].set_title("Model Accuracy")
+    axes[0].set_xlabel("Epoch")
+    axes[0].set_ylabel("Accuracy")
+    axes[0].grid(True, alpha=0.3)
+    axes[0].legend()
+
+    axes[1].plot(epochs_range, loss, label="Train Loss", marker="o")
+    axes[1].plot(epochs_range, val_loss, label="Validation Loss", marker="s")
+    axes[1].set_title("Model Loss")
+    axes[1].set_xlabel("Epoch")
+    axes[1].set_ylabel("Loss")
+    axes[1].grid(True, alpha=0.3)
+    axes[1].legend()
+
+    plt.tight_layout()
+    plt.savefig(output_path, dpi=150)
+    plt.close(fig)
+
+
+def prepare_datasets(
+    dataset_dir: Path,
+    img_size: Tuple[int, int],
+    batch_size: int,
+    preprocess_mode: str,
+    val_split: float = 0.2,
+    seed: int = 42,
+) -> Tuple[tf.data.Dataset, tf.data.Dataset, List[str]]:
+    """Load training and validation datasets from folder structure."""
+    if not dataset_dir.exists():
+        raise FileNotFoundError(
+            f"Dataset directory '{dataset_dir}' does not exist. "
+            "Run 'python download_dataset.py' first."
+        )
+
+    class_dirs = [d for d in dataset_dir.iterdir() if d.is_dir()]
+    if len(class_dirs) < 2:
+        raise RuntimeError(
+            f"Found {len(class_dirs)} class folders in '{dataset_dir}'. "
+            "Need at least 2 classes. Run 'python download_dataset.py' first."
+        )
+
+    train_ds = tf.keras.utils.image_dataset_from_directory(
+        str(dataset_dir),
+        validation_split=val_split,
+        subset="training",
+        seed=seed,
+        image_size=img_size,
+        batch_size=batch_size,
+        label_mode="int",
+    )
+    val_ds = tf.keras.utils.image_dataset_from_directory(
+        str(dataset_dir),
+        validation_split=val_split,
+        subset="validation",
+        seed=seed,
+        image_size=img_size,
+        batch_size=batch_size,
+        label_mode="int",
+    )
+
+    class_names = list(train_ds.class_names)
+
+    def preprocess_batch(images: tf.Tensor, labels: tf.Tensor):
+        images = tf.cast(images, tf.float32)
+        if preprocess_mode == "mobilenet_v2":
+            images = (images / 127.5) - 1.0
+        else:
+            images = images / 255.0
+        return images, labels
+
+    autotune = tf.data.AUTOTUNE
+    train_ds = train_ds.map(preprocess_batch, num_parallel_calls=autotune).prefetch(autotune)
+    val_ds = val_ds.map(preprocess_batch, num_parallel_calls=autotune).prefetch(autotune)
+
+    return train_ds, val_ds, class_names
+
+
+def train(args: argparse.Namespace) -> None:
+    """Run full training, validation, and model export."""
+    tf.keras.utils.set_random_seed(args.seed)
+
+    img_size = (args.img_size, args.img_size)
+    preprocess_mode = "mobilenet_v2" if args.arch == "mobilenetv2" else "rescale_0_1"
+
+    dataset_dir = Path(args.dataset_dir)
+    model_dir = Path(args.model_dir)
+    model_dir.mkdir(parents=True, exist_ok=True)
+
+    print(f"Loading dataset from: {dataset_dir.resolve()}")
+    train_ds, val_ds, class_names = prepare_datasets(
+        dataset_dir=dataset_dir,
+        img_size=img_size,
+        batch_size=args.batch_size,
+        preprocess_mode=preprocess_mode,
+        val_split=0.2,
+        seed=args.seed,
+    )
+    print(f"Detected {len(class_names)} classes: {class_names}")
+
+    if args.arch == "mobilenetv2":
+        print("Building MobileNetV2-based CNN architecture...")
+        model = build_mobilenet_cnn(img_size=img_size, num_classes=len(class_names))
+    else:
+        print("Building custom multi-layer CNN architecture...")
+        model = build_custom_cnn(img_size=img_size, num_classes=len(class_names))
+
+    model.summary()
+
+    model_path = model_dir / "crop_disease_model.h5"
+    callbacks = [
+        ModelCheckpoint(
+            filepath=str(model_path),
+            monitor="val_accuracy",
+            mode="max",
+            save_best_only=True,
+            verbose=1,
+        ),
+        EarlyStopping(
+            monitor="val_accuracy",
+            mode="max",
+            patience=4,
+            restore_best_weights=True,
+            verbose=1,
+        ),
+        ReduceLROnPlateau(
+            monitor="val_loss",
+            factor=0.5,
+            patience=2,
+            min_lr=1e-6,
+            verbose=1,
+        ),
+    ]
+
+    history = model.fit(
+        train_ds,
+        validation_data=val_ds,
+        epochs=args.epochs,
+        callbacks=callbacks,
+    )
+
+    # Load best saved checkpoint and compute genuine validation metrics
+    best_model = tf.keras.models.load_model(str(model_path))
+    val_loss, val_accuracy = best_model.evaluate(val_ds, verbose=0)
+
+    y_true: List[int] = []
+    y_pred: List[int] = []
+    for batch_images, batch_labels in val_ds:
+        preds = best_model.predict(batch_images, verbose=0)
+        y_true.extend(batch_labels.numpy().tolist())
+        y_pred.extend(np.argmax(preds, axis=1).tolist())
+
+    macro_f1, weighted_f1 = compute_f1_summary(
+        y_true=y_true, y_pred=y_pred, num_classes=len(class_names)
+    )
+
+    # Save artifacts
+    class_names_path = model_dir / "class_names.json"
+    class_names_path.write_text(json.dumps(class_names, indent=2), encoding="utf-8")
+
+    plot_path = model_dir / "training_history.png"
+    save_training_plot(history, plot_path)
+
+    best_epoch_idx = int(np.argmax(history.history["val_accuracy"]))
+    metadata = {
+        "architecture": args.arch,
+        "img_size": args.img_size,
+        "preprocess_mode": preprocess_mode,
+        "num_classes": len(class_names),
+        "epochs_requested": args.epochs,
+        "epochs_completed": len(history.history["accuracy"]),
+        "best_epoch": best_epoch_idx + 1,
+        "train_accuracy_at_best": round(float(history.history["accuracy"][best_epoch_idx]), 4),
+        "validation_accuracy": round(float(val_accuracy), 4),
+        "validation_loss": round(float(val_loss), 4),
+        "macro_f1": round(macro_f1, 4),
+        "weighted_f1": round(weighted_f1, 4),
+        "trained_at_utc": datetime.now(timezone.utc).isoformat(),
+    }
+
+    metadata_path = model_dir / "model_metadata.json"
+    metadata_path.write_text(json.dumps(metadata, indent=2), encoding="utf-8")
+
+    print("\n=== Training Complete (Genuine Validation Results) ===")
+    print(f"Model saved to:        {model_path.resolve()}")
+    print(f"Class names saved to:  {class_names_path.resolve()}")
+    print(f"Metadata saved to:     {metadata_path.resolve()}")
+    print(f"Training plot saved:   {plot_path.resolve()}")
+    print(f"Validation Accuracy:   {val_accuracy * 100:.2f}%")
+    print(f"Validation Loss:       {val_loss:.4f}")
+    print(f"Macro F1-Score:        {metadata['macro_f1'] * 100:.2f}%")
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Train CNN model for Crop Disease Detection."
+    )
+    parser.add_argument(
+        "--dataset-dir",
+        type=str,
+        default="dataset",
+        help="Path to dataset directory containing class folders (default: dataset)",
+    )
+    parser.add_argument(
+        "--model-dir",
+        type=str,
+        default="model",
+        help="Directory to save trained model and metadata (default: model)",
+    )
+    parser.add_argument(
+        "--arch",
+        type=str,
+        choices=["mobilenetv2", "custom"],
+        default="mobilenetv2",
+        help="CNN architecture: mobilenetv2 (transfer learning CNN) or custom CNN (default: mobilenetv2)",
+    )
+    parser.add_argument(
+        "--img-size",
+        type=int,
+        default=160,
+        help="Square input image dimension in pixels (default: 160)",
+    )
+    parser.add_argument(
+        "--batch-size",
+        type=int,
+        default=32,
+        help="Training batch size (default: 32)",
+    )
+    parser.add_argument(
+        "--epochs",
+        type=int,
+        default=10,
+        help="Maximum training epochs (default: 10)",
+    )
+    parser.add_argument(
+        "--seed",
+        type=int,
+        default=42,
+        help="Random seed (default: 42)",
+    )
+    return parser.parse_args()
+
+
+if __name__ == "__main__":
+    train(parse_args())

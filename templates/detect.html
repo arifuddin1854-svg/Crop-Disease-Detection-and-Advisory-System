@@ -1,0 +1,161 @@
+{% extends "base.html" %}
+
+{% block title %}Detect Disease | Crop Disease Detection and Advisory System{% endblock %}
+
+{% block content %}
+<div class="loading-overlay" id="loadingOverlay">
+  <div class="text-center p-4 bg-white rounded-4 shadow border">
+    <div class="spinner-border text-success mb-3" style="width: 3rem; height: 3rem;" role="status"></div>
+    <h5 class="fw-bold text-success mb-1">Analyzing Leaf Image...</h5>
+    <p class="text-muted small mb-0">Running OpenCV preprocessing and CNN classification</p>
+  </div>
+</div>
+
+<section class="py-5">
+  <div class="container">
+    <div class="row justify-content-center">
+      <div class="col-lg-10">
+        <div class="text-center mb-4">
+          <h1 class="fw-bold text-success">
+            <i class="bi bi-camera-fill me-2"></i>Upload Crop Leaf Image
+          </h1>
+          <p class="text-muted">
+            Upload a clear photo of an affected or healthy leaf (JPG, JPEG, PNG) to detect disease and view remedies.
+          </p>
+        </div>
+
+        {% if not model_info.model_ready %}
+          <div class="alert alert-warning shadow-sm mb-4">
+            <h6 class="fw-bold mb-1">
+              <i class="bi bi-exclamation-triangle me-1"></i>Trained Model Not Found
+            </h6>
+            <p class="mb-0 small">
+              Before running predictions, download the dataset and train the CNN model:
+              <code>python download_dataset.py</code> followed by <code>python train_model.py</code>.
+            </p>
+          </div>
+        {% endif %}
+
+        <div id="clientValidationAlert" class="alert alert-danger d-none" role="alert"></div>
+
+        <div class="row g-4">
+          <!-- Upload & Preview Column -->
+          <div class="col-lg-7">
+            <div class="agri-card p-4 h-100">
+              <form
+                id="detectForm"
+                action="{{ url_for('predict') }}"
+                method="POST"
+                enctype="multipart/form-data"
+              >
+                <input
+                  type="file"
+                  id="leafImageInput"
+                  name="leaf_image"
+                  accept=".jpg,.jpeg,.png,image/jpeg,image/png"
+                  class="d-none"
+                />
+                <input
+                  type="hidden"
+                  id="sampleFilenameInput"
+                  name="sample_filename"
+                  value=""
+                />
+
+                <div id="uploadDropzone" class="upload-dropzone mb-3">
+                  <i class="bi bi-cloud-arrow-up-fill text-success display-5 d-block mb-2"></i>
+                  <h5 class="fw-bold text-dark mb-1">Drag &amp; Drop Leaf Image Here</h5>
+                  <p class="text-muted small mb-2">or click to browse from your device</p>
+                  <span class="badge bg-success-subtle text-success border border-success-subtle">
+                    Supported: JPG, JPEG, PNG (Max 8 MB)
+                  </span>
+                </div>
+
+                <!-- Live Preview Before Prediction -->
+                <div id="previewWrapper" class="preview-container d-none mb-3">
+                  <div class="d-flex justify-content-between align-items-center mb-2">
+                    <div>
+                      <div id="previewFileName" class="fw-semibold text-dark small"></div>
+                      <div id="previewMeta" class="text-muted" style="font-size: 0.78rem;"></div>
+                    </div>
+                    <button
+                      type="button"
+                      id="clearPreviewBtn"
+                      class="btn btn-sm btn-outline-secondary"
+                    >
+                      <i class="bi bi-x-lg me-1"></i>Clear
+                    </button>
+                  </div>
+                  <img id="imagePreview" src="" alt="Leaf Preview" class="preview-img" />
+                </div>
+
+                <div class="d-grid">
+                  <button
+                    type="submit"
+                    id="predictSubmitBtn"
+                    class="btn btn-agri btn-lg py-3"
+                    disabled
+                  >
+                    <i class="bi bi-cpu me-2"></i>Analyze Leaf &amp; Detect Disease
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+
+          <!-- Tips & Sample Leaf Images Column -->
+          <div class="col-lg-5">
+            <div class="agri-card p-4 mb-4">
+              <h5 class="fw-bold text-success mb-3">
+                <i class="bi bi-camera me-2"></i>Photo Guidelines
+              </h5>
+              <ul class="small text-secondary advisory-list">
+                <li>Focus closely on <strong>one leaf</strong> showing symptoms.</li>
+                <li>Use natural daylight and avoid harsh shadows.</li>
+                <li>Keep the camera steady so spots and edges are sharp.</li>
+                <li>If confidence is below <strong>60%</strong>, the system warns you instead of guessing.</li>
+              </ul>
+            </div>
+
+            <div class="agri-card p-4">
+              <h5 class="fw-bold text-success mb-2">
+                <i class="bi bi-images me-2"></i>Try Sample Test Images
+              </h5>
+              <p class="small text-muted mb-3">
+                Click any held-out PlantVillage test leaf below to preview and analyze it immediately:
+              </p>
+
+              {% if samples %}
+                <div class="row g-2">
+                  {% for sample in samples %}
+                    <div class="col-6">
+                      <div
+                        class="sample-card h-100"
+                        data-sample-filename="{{ sample.filename }}"
+                        data-sample-url="{{ sample.url }}"
+                        data-sample-label="{{ sample.label }}"
+                      >
+                        <img src="{{ sample.url }}" alt="{{ sample.label }}" />
+                        <div class="p-2 text-center">
+                          <div class="small fw-semibold text-truncate" title="{{ sample.label }}">
+                            {{ sample.label }}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  {% endfor %}
+                </div>
+              {% else %}
+                <div class="alert alert-light border small text-muted mb-0">
+                  No sample images found in <code>static/samples/</code> yet. Run
+                  <code>python download_dataset.py</code> to populate unseen sample test leaves.
+                </div>
+              {% endif %}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+{% endblock %}

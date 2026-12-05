@@ -1,0 +1,264 @@
+/* ==========================================================================
+   Crop Disease Detection and Advisory System - Agricultural Theme Styles
+   ========================================================================== */
+
+:root {
+  --agri-dark: #14532d;
+  --agri-primary: #15803d;
+  --agri-medium: #22c55e;
+  --agri-light: #f0fdf4;
+  --agri-mint: #dcfce7;
+  --agri-cream: #fafcf9;
+  --agri-earth: #78350f;
+  --agri-border: #d1fae5;
+  --text-dark: #1f2937;
+  --text-muted: #4b5563;
+}
+
+body {
+  font-family: "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
+  background-color: var(--agri-cream);
+  color: var(--text-dark);
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+main {
+  flex: 1;
+}
+
+/* Navbar */
+.agri-navbar {
+  background: linear-gradient(135deg, #14532d 0%, #166534 100%);
+  box-shadow: 0 2px 12px rgba(20, 83, 45, 0.16);
+}
+
+.agri-navbar .navbar-brand {
+  font-weight: 700;
+  letter-spacing: 0.2px;
+}
+
+.agri-navbar .nav-link {
+  color: rgba(255, 255, 255, 0.88) !important;
+  font-weight: 500;
+  padding: 0.5rem 0.9rem !important;
+  border-radius: 0.5rem;
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+.agri-navbar .nav-link:hover,
+.agri-navbar .nav-link.active {
+  background-color: rgba(255, 255, 255, 0.16);
+  color: #ffffff !important;
+}
+
+/* Hero Section */
+.hero-section {
+  background: linear-gradient(135deg, #f0fdf4 0%, #dcfce7 55%, #ecfdf5 100%);
+  border-bottom: 1px solid var(--agri-border);
+  position: relative;
+  overflow: hidden;
+}
+
+.hero-badge {
+  background-color: #ffffff;
+  color: var(--agri-dark);
+  border: 1px solid #bbf7d0;
+  font-weight: 600;
+}
+
+.hero-title {
+  color: var(--agri-dark);
+  font-weight: 800;
+  line-height: 1.18;
+}
+
+.hero-card {
+  background: #ffffff;
+  border: 1px solid #bbf7d0;
+  border-radius: 1.25rem;
+  box-shadow: 0 14px 36px rgba(21, 128, 61, 0.1);
+}
+
+/* Primary Buttons */
+.btn-agri {
+  background-color: var(--agri-primary);
+  border-color: var(--agri-primary);
+  color: #ffffff;
+  font-weight: 600;
+  transition: transform 0.15s ease, box-shadow 0.2s ease, background-color 0.2s ease;
+}
+
+.btn-agri:hover,
+.btn-agri:focus {
+  background-color: var(--agri-dark);
+  border-color: var(--agri-dark);
+  color: #ffffff;
+  transform: translateY(-1px);
+  box-shadow: 0 6px 18px rgba(21, 128, 61, 0.25);
+}
+
+.btn-outline-agri {
+  color: var(--agri-primary);
+  border-color: var(--agri-primary);
+  font-weight: 600;
+}
+
+.btn-outline-agri:hover {
+  background-color: var(--agri-primary);
+  color: #ffffff;
+}
+
+/* Feature & Info Cards */
+.agri-card {
+  background: #ffffff;
+  border: 1px solid #e5e7eb;
+  border-radius: 1rem;
+  box-shadow: 0 4px 16px rgba(17, 24, 39, 0.04);
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.agri-card-hover:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 12px 24px rgba(21, 128, 61, 0.08);
+  border-color: #bbf7d0;
+}
+
+.icon-circle {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background-color: var(--agri-mint);
+  color: var(--agri-dark);
+  font-size: 1.4rem;
+}
+
+/* Upload Dropzone */
+.upload-dropzone {
+  border: 2px dashed #4ade80;
+  border-radius: 1rem;
+  background-color: #f7fef9;
+  padding: 2.25rem 1.5rem;
+  text-align: center;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.upload-dropzone:hover,
+.upload-dropzone.dragover {
+  background-color: #ecfdf5;
+  border-color: var(--agri-primary);
+  box-shadow: 0 0 0 4px rgba(34, 197, 94, 0.14);
+}
+
+.preview-container {
+  background: #ffffff;
+  border: 1px solid #d1fae5;
+  border-radius: 1rem;
+  padding: 1rem;
+}
+
+.preview-img {
+  max-height: 320px;
+  width: 100%;
+  object-fit: contain;
+  border-radius: 0.75rem;
+  background-color: #f9fafb;
+}
+
+/* Sample Selector Cards */
+.sample-card {
+  cursor: pointer;
+  border: 2px solid #e5e7eb;
+  border-radius: 0.75rem;
+  overflow: hidden;
+  background: #ffffff;
+  transition: all 0.18s ease;
+}
+
+.sample-card:hover {
+  border-color: #4ade80;
+  transform: translateY(-2px);
+}
+
+.sample-card.active {
+  border-color: var(--agri-primary);
+  box-shadow: 0 0 0 3px rgba(21, 128, 61, 0.2);
+}
+
+.sample-card img {
+  height: 82px;
+  width: 100%;
+  object-fit: cover;
+}
+
+/* Results Dashboard */
+.result-leaf-img {
+  max-height: 340px;
+  width: 100%;
+  object-fit: contain;
+  border-radius: 0.75rem;
+  background: #f8fafc;
+  border: 1px solid #e5e7eb;
+}
+
+.advisory-list {
+  padding-left: 1.2rem;
+  margin-bottom: 0;
+}
+
+.advisory-list li {
+  margin-bottom: 0.55rem;
+  line-height: 1.5;
+}
+
+.advisory-list li:last-child {
+  margin-bottom: 0;
+}
+
+/* Status Pill */
+.status-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+/* Footer */
+.agri-footer {
+  background-color: #14532d;
+  color: rgba(255, 255, 255, 0.86);
+}
+
+/* Loading Overlay */
+.loading-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(255, 255, 255, 0.86);
+  backdrop-filter: blur(3px);
+  z-index: 2000;
+  display: none;
+  align-items: center;
+  justify-content: center;
+}
+
+.loading-overlay.show {
+  display: flex;
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  body {
+    background: #ffffff;
+  }
+  .agri-card {
+    box-shadow: none !important;
+    border: 1px solid #d1d5db !important;
+  }
+}

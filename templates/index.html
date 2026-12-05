@@ -1,0 +1,191 @@
+{% extends "base.html" %}
+
+{% block title %}Home | Crop Disease Detection and Advisory System{% endblock %}
+
+{% block content %}
+<section class="hero-section py-5">
+  <div class="container py-lg-3">
+    <div class="row align-items-center gy-4">
+      <div class="col-lg-7">
+        <span class="badge hero-badge rounded-pill px-3 py-2 mb-3">
+          <i class="bi bi-cpu me-1 text-success"></i>
+          AI-Powered Plant Leaf Diagnostics
+        </span>
+        <h1 class="display-5 hero-title mb-3">
+          Crop Disease Detection and Advisory System
+        </h1>
+        <p class="lead text-secondary mb-4">
+          Protect your harvest early. Upload a clear photograph of a crop leaf to identify
+          plant diseases with our Convolutional Neural Network (CNN) and receive clear symptoms,
+          safe treatment options, organic remedies, and preventive crop-care advice.
+        </p>
+
+        <div class="d-flex flex-wrap gap-3 align-items-center">
+          <a href="{{ url_for('detect') }}" class="btn btn-agri btn-lg px-4 py-3 shadow-sm">
+            <i class="bi bi-search-heart me-2"></i>Detect Disease
+          </a>
+          <a href="{{ url_for('diseases') }}" class="btn btn-outline-agri btn-lg px-4 py-3">
+            <i class="bi bi-journal-medical me-2"></i>Browse Disease Guide
+          </a>
+        </div>
+
+        <div class="d-flex flex-wrap gap-4 mt-4 pt-2 text-secondary small">
+          <div class="d-flex align-items-center gap-2">
+            <i class="bi bi-check-circle-fill text-success"></i>
+            <span>Supports JPG, JPEG &amp; PNG</span>
+          </div>
+          <div class="d-flex align-items-center gap-2">
+            <i class="bi bi-check-circle-fill text-success"></i>
+            <span>Instant Confidence Score</span>
+          </div>
+          <div class="d-flex align-items-center gap-2">
+            <i class="bi bi-check-circle-fill text-success"></i>
+            <span>Farmer-Friendly Remedies</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="col-lg-5">
+        <div class="hero-card p-4">
+          <div class="d-flex align-items-center justify-content-between mb-3">
+            <h5 class="fw-bold text-success mb-0">
+              <i class="bi bi-activity me-2"></i>Model Status
+            </h5>
+            {% if model_info.model_ready %}
+              <span class="badge bg-success-subtle text-success border border-success-subtle px-3 py-2 rounded-pill">
+                <span class="status-dot bg-success me-1"></span>CNN Model Ready
+              </span>
+            {% else %}
+              <span class="badge bg-warning-subtle text-dark border border-warning px-3 py-2 rounded-pill">
+                Training Required
+              </span>
+            {% endif %}
+          </div>
+
+          {% if model_info.model_ready %}
+            <div class="row g-3 text-center mb-3">
+              <div class="col-6">
+                <div class="p-3 rounded-3 bg-light border">
+                  <div class="fs-3 fw-bold text-success">{{ model_info.num_classes }}</div>
+                  <div class="small text-muted">Crop Classes</div>
+                </div>
+              </div>
+              <div class="col-6">
+                <div class="p-3 rounded-3 bg-light border">
+                  <div class="fs-3 fw-bold text-success">
+                    {% if model_info.metadata.validation_accuracy %}
+                      {{ (model_info.metadata.validation_accuracy * 100) | round(1) }}%
+                    {% else %}
+                      N/A
+                    {% endif %}
+                  </div>
+                  <div class="small text-muted">Validation Accuracy</div>
+                </div>
+              </div>
+            </div>
+            <p class="small text-muted mb-3">
+              Trained on the PlantVillage leaf dataset
+              {% if model_info.metadata.architecture %}
+                using <strong>{{ model_info.metadata.architecture }}</strong> CNN
+              {% endif %}
+              at {{ model_info.metadata.img_size or 160 }}x{{ model_info.metadata.img_size or 160 }} px resolution.
+            </p>
+          {% else %}
+            <div class="alert alert-warning small mb-3">
+              No saved model file found yet. Run <code>python download_dataset.py</code> and
+              <code>python train_model.py</code> to train the CNN model.
+            </div>
+          {% endif %}
+
+          <div class="bg-success-subtle bg-opacity-50 rounded-3 p-3 small">
+            <div class="fw-semibold text-success-emphasis mb-1">
+              <i class="bi bi-lightbulb me-1"></i>How to get the best diagnosis
+            </div>
+            <ul class="mb-0 ps-3 text-secondary">
+              <li>Capture one single leaf in bright, natural daylight.</li>
+              <li>Keep diseased spots sharp and centered against a plain background.</li>
+              <li>Avoid blurry, dark, or distant whole-field shots.</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="py-5">
+  <div class="container">
+    <div class="text-center mb-5">
+      <h2 class="fw-bold text-dark">How CropGuard AI Helps Farmers</h2>
+      <p class="text-muted mx-auto" style="max-width: 640px;">
+        Three simple steps from leaf photo to reliable disease diagnosis and field-ready crop protection guidance.
+      </p>
+    </div>
+
+    <div class="row g-4">
+      <div class="col-md-4">
+        <div class="agri-card agri-card-hover p-4 h-100">
+          <div class="icon-circle mb-3">
+            <i class="bi bi-cloud-arrow-up"></i>
+          </div>
+          <h5 class="fw-bold">1. Upload Leaf Photo</h5>
+          <p class="text-muted mb-0">
+            Take or upload a JPG, JPEG, or PNG leaf image from your phone or computer and preview it instantly before analysis.
+          </p>
+        </div>
+      </div>
+
+      <div class="col-md-4">
+        <div class="agri-card agri-card-hover p-4 h-100">
+          <div class="icon-circle mb-3">
+            <i class="bi bi-diagram-3"></i>
+          </div>
+          <h5 class="fw-bold">2. CNN Disease Analysis</h5>
+          <p class="text-muted mb-0">
+            OpenCV and Pillow preprocess the leaf image, and our trained TensorFlow CNN calculates disease probabilities honestly.
+          </p>
+        </div>
+      </div>
+
+      <div class="col-md-4">
+        <div class="agri-card agri-card-hover p-4 h-100">
+          <div class="icon-circle mb-3">
+            <i class="bi bi-clipboard2-pulse"></i>
+          </div>
+          <h5 class="fw-bold">3. Treatment &amp; Prevention</h5>
+          <p class="text-muted mb-0">
+            Review clear symptoms, crop impact, recommended pesticides or fungicides, organic remedies, and watering tips.
+          </p>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+{% if model_info.classes %}
+<section class="py-4 pb-5">
+  <div class="container">
+    <div class="agri-card p-4">
+      <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+        <div>
+          <h4 class="fw-bold mb-1">Supported Crop &amp; Disease Classes</h4>
+          <p class="text-muted small mb-0">
+            Currently trained to recognize {{ model_info.num_classes }} classes across major crops.
+          </p>
+        </div>
+        <a href="{{ url_for('detect') }}" class="btn btn-agri">
+          <i class="bi bi-camera me-1"></i>Detect Disease Now
+        </a>
+      </div>
+      <div class="d-flex flex-wrap gap-2">
+        {% for cls_name in model_info.classes %}
+          <span class="badge rounded-pill text-bg-light border border-success-subtle text-success-emphasis px-3 py-2 fw-normal">
+            <i class="bi bi-leaf me-1"></i>{{ cls_name }}
+          </span>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+</section>
+{% endif %}
+{% endblock %}

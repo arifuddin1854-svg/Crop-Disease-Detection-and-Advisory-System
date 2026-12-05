@@ -1,0 +1,239 @@
+{% extends "base.html" %}
+
+{% block title %}Detection Results | Crop Disease Detection and Advisory System{% endblock %}
+
+{% block content %}
+{% set adv = result.advisory %}
+<section class="py-5">
+  <div class="container">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4 no-print">
+      <div>
+        <a href="{{ url_for('detect') }}" class="btn btn-outline-agri btn-sm mb-2">
+          <i class="bi bi-arrow-left me-1"></i>Analyze Another Leaf
+        </a>
+        <h2 class="fw-bold text-dark mb-0">Diagnosis &amp; Advisory Report</h2>
+      </div>
+      <button onclick="window.print()" class="btn btn-outline-secondary btn-sm">
+        <i class="bi bi-printer me-1"></i>Print / Save Advisory
+      </button>
+    </div>
+
+    {% if result.is_uncertain %}
+      <div class="alert alert-warning border-warning shadow-sm p-4 mb-4" role="alert">
+        <div class="d-flex align-items-start gap-3">
+          <i class="bi bi-exclamation-triangle-fill fs-2 text-warning-emphasis"></i>
+          <div>
+            <h5 class="fw-bold mb-1">Uncertain Prediction (Low Confidence: {{ result.confidence }}%)</h5>
+            <p class="mb-2">
+              The CNN model's top confidence is below the {{ result.confidence_threshold | int }}% reliability threshold.
+              This can happen if the image is not a leaf from a supported crop, is blurry, poorly lit, or shows an unfamiliar disease stage.
+            </p>
+            <p class="mb-0 small">
+              <strong>Suggestion:</strong> Please upload a sharper, close-up photograph of a single leaf in daylight, or consult an agricultural expert before applying chemical treatments.
+            </p>
+          </div>
+        </div>
+      </div>
+    {% endif %}
+
+    <!-- Top Summary Dashboard -->
+    <div class="row g-4 mb-4">
+      <div class="col-lg-5">
+        <div class="agri-card p-4 h-100">
+          <h6 class="text-uppercase text-muted small fw-bold mb-3">
+            <i class="bi bi-image me-1"></i>Uploaded Leaf Image
+          </h6>
+          <img src="{{ image_url }}" alt="Analyzed Leaf" class="result-leaf-img mb-3" />
+          <div class="d-flex justify-content-between text-muted small">
+            <span>Original Size: {{ result.image_meta.width }} x {{ result.image_meta.height }} px</span>
+            <span>CNN Input: {{ result.image_meta.target_size }} px</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="col-lg-7">
+        <div class="agri-card p-4 h-100 d-flex flex-column justify-content-between">
+          <div>
+            <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+              <span class="badge bg-success-subtle text-success border border-success-subtle px-3 py-2">
+                <i class="bi bi-flower2 me-1"></i>Crop: {{ adv.crop }}
+              </span>
+              {% if adv.is_healthy %}
+                <span class="badge bg-success px-3 py-2">
+                  <i class="bi bi-check-circle me-1"></i>Status: Healthy
+                </span>
+              {% elif adv.severity == "Critical" %}
+                <span class="badge bg-danger px-3 py-2">
+                  <i class="bi bi-shield-exclamation me-1"></i>Severity: {{ adv.severity }}
+                </span>
+              {% elif adv.severity == "High" %}
+                <span class="badge bg-warning text-dark px-3 py-2">
+                  <i class="bi bi-exclamation-diamond me-1"></i>Severity: {{ adv.severity }}
+                </span>
+              {% else %}
+                <span class="badge bg-info text-dark px-3 py-2">
+                  <i class="bi bi-info-circle me-1"></i>Severity: {{ adv.severity }}
+                </span>
+              {% endif %}
+            </div>
+
+            <h2 class="fw-bold text-dark mb-1">{{ adv.disease_name }}</h2>
+            <p class="text-muted small mb-3">
+              <strong>Pathogen / Agent:</strong> {{ adv.pathogen }}
+            </p>
+            <p class="text-secondary mb-4">{{ adv.summary }}</p>
+
+            <!-- Confidence Progress Bar -->
+            <div class="mb-4">
+              <div class="d-flex justify-content-between align-items-center mb-1">
+                <span class="fw-semibold small text-dark">Prediction Confidence</span>
+                <span class="fw-bold {% if result.is_uncertain %}text-warning-emphasis{% else %}text-success{% endif %}">
+                  {{ result.confidence }}%
+                </span>
+              </div>
+              <div class="progress" style="height: 12px;">
+                <div
+                  class="progress-bar {% if result.is_uncertain %}bg-warning{% elif adv.is_healthy %}bg-success{% else %}bg-success{% endif %}"
+                  role="progressbar"
+                  style="width: {{ result.confidence }}%;"
+                  aria-valuenow="{{ result.confidence }}"
+                  aria-valuemin="0"
+                  aria-valuemax="100"
+                ></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Top-3 Class Probabilities -->
+          <div class="bg-light rounded-3 p-3 border">
+            <div class="small fw-bold text-muted mb-2">
+              <i class="bi bi-bar-chart me-1"></i>Top Model Predictions
+            </div>
+            {% for pred in result.top_predictions %}
+              <div class="d-flex justify-content-between align-items-center small {% if not loop.last %}mb-1{% endif %}">
+                <span>{{ loop.index }}. {{ pred.label }}</span>
+                <span class="fw-semibold">{{ pred.confidence }}%</span>
+              </div>
+            {% endfor %}
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Disease Information Section -->
+    <h4 class="fw-bold text-success mb-3">
+      <i class="bi bi-clipboard2-data me-2"></i>Disease Information
+    </h4>
+    <div class="row g-4 mb-4">
+      <div class="col-md-4">
+        <div class="agri-card p-4 h-100">
+          <h6 class="fw-bold text-dark mb-3">
+            <i class="bi bi-eye text-success me-2"></i>Visible Symptoms
+          </h6>
+          <ul class="advisory-list small text-secondary">
+            {% for item in adv.symptoms %}
+              <li>{{ item }}</li>
+            {% endfor %}
+          </ul>
+        </div>
+      </div>
+
+      <div class="col-md-4">
+        <div class="agri-card p-4 h-100">
+          <h6 class="fw-bold text-dark mb-3">
+            <i class="bi bi-cloud-rain text-success me-2"></i>Causes &amp; Spread
+          </h6>
+          <ul class="advisory-list small text-secondary">
+            {% for item in adv.causes %}
+              <li>{{ item }}</li>
+            {% endfor %}
+          </ul>
+        </div>
+      </div>
+
+      <div class="col-md-4">
+        <div class="agri-card p-4 h-100">
+          <h6 class="fw-bold text-dark mb-3">
+            <i class="bi bi-graph-down-arrow text-success me-2"></i>Effect on the Crop
+          </h6>
+          <p class="small text-secondary mb-0">{{ adv.effect_on_crop }}</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Advisory and Remedies Section -->
+    <h4 class="fw-bold text-success mb-3">
+      <i class="bi bi-shield-plus me-2"></i>Advisory &amp; Recommended Solutions
+    </h4>
+    <div class="row g-4">
+      <div class="col-md-6">
+        <div class="agri-card p-4 h-100">
+          <h6 class="fw-bold text-dark mb-3">
+            <i class="bi bi-bandaid text-success me-2"></i>Treatment Methods
+          </h6>
+          <ul class="advisory-list small text-secondary">
+            {% for item in adv.treatments %}
+              <li>{{ item }}</li>
+            {% endfor %}
+          </ul>
+        </div>
+      </div>
+
+      <div class="col-md-6">
+        <div class="agri-card p-4 h-100">
+          <h6 class="fw-bold text-dark mb-3">
+            <i class="bi bi-droplet-half text-success me-2"></i>Recommended Pesticides / Fungicides
+          </h6>
+          <ul class="advisory-list small text-secondary mb-2">
+            {% for item in adv.pesticides %}
+              <li>{{ item }}</li>
+            {% endfor %}
+          </ul>
+          <div class="small text-muted border-top pt-2 mt-2">
+            <i class="bi bi-info-circle me-1"></i>Always follow local label dosage, protective gear, and pre-harvest waiting intervals.
+          </div>
+        </div>
+      </div>
+
+      <div class="col-md-4">
+        <div class="agri-card p-4 h-100">
+          <h6 class="fw-bold text-dark mb-3">
+            <i class="bi bi-flower3 text-success me-2"></i>Natural &amp; Organic Remedies
+          </h6>
+          <ul class="advisory-list small text-secondary">
+            {% for item in adv.natural_remedies %}
+              <li>{{ item }}</li>
+            {% endfor %}
+          </ul>
+        </div>
+      </div>
+
+      <div class="col-md-4">
+        <div class="agri-card p-4 h-100">
+          <h6 class="fw-bold text-dark mb-3">
+            <i class="bi bi-shield-check text-success me-2"></i>Preventive Measures
+          </h6>
+          <ul class="advisory-list small text-secondary">
+            {% for item in adv.preventive_measures %}
+              <li>{{ item }}</li>
+            {% endfor %}
+          </ul>
+        </div>
+      </div>
+
+      <div class="col-md-4">
+        <div class="agri-card p-4 h-100">
+          <h6 class="fw-bold text-dark mb-3">
+            <i class="bi bi-moisture text-success me-2"></i>Watering &amp; Crop Care
+          </h6>
+          <ul class="advisory-list small text-secondary">
+            {% for item in adv.watering_and_care %}
+              <li>{{ item }}</li>
+            {% endfor %}
+          </ul>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+{% endblock %}

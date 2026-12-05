@@ -1,0 +1,15 @@
+{
+  "architecture": "mobilenetv2",
+  "img_size": 160,
+  "preprocess_mode": "mobilenet_v2",
+  "num_classes": 16,
+  "epochs_requested": 8,
+  "epochs_completed": 8,
+  "best_epoch": 5,
+  "train_accuracy_at_best": 0.9403,
+  "validation_accuracy": 0.9454,
+  "validation_loss": 0.1845,
+  "macro_f1": 0.9439,
+  "weighted_f1": 0.9447,
+  "trained_at_utc": "2026-12-05T11:49:47.934267+00:00"
+}

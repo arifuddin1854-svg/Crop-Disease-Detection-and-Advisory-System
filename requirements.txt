@@ -1,0 +1,8 @@
+tensorflow==2.13.0
+Flask==3.0.3
+opencv-python-headless==4.10.0.84
+Pillow==10.4.0
+numpy==1.24.3
+matplotlib==3.7.5
+requests==2.32.4
+Werkzeug==3.0.4
