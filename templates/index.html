@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 
-{% block title %}Home | Crop Disease Detection and Advisory System{% endblock %}
+{% block title %}{{ t.hero_title }} | CropGuard AI{% endblock %}
 
 {% block content %}
 <section class="hero-section py-5">
@@ -9,38 +9,36 @@
       <div class="col-lg-7">
         <span class="badge hero-badge rounded-pill px-3 py-2 mb-3">
           <i class="bi bi-cpu me-1 text-success"></i>
-          AI-Powered Plant Leaf Diagnostics
+          {{ t.hero_badge }}
         </span>
         <h1 class="display-5 hero-title mb-3">
-          Crop Disease Detection and Advisory System
+          {{ t.hero_title }}
         </h1>
         <p class="lead text-secondary mb-4">
-          Protect your harvest early. Upload a clear photograph of a crop leaf to identify
-          plant diseases with our Convolutional Neural Network (CNN) and receive clear symptoms,
-          safe treatment options, organic remedies, and preventive crop-care advice.
+          {{ t.hero_desc }}
         </p>
 
         <div class="d-flex flex-wrap gap-3 align-items-center">
           <a href="{{ url_for('detect') }}" class="btn btn-agri btn-lg px-4 py-3 shadow-sm">
-            <i class="bi bi-search-heart me-2"></i>Detect Disease
+            <i class="bi bi-search-heart me-2"></i>{{ t.btn_detect }}
           </a>
           <a href="{{ url_for('diseases') }}" class="btn btn-outline-agri btn-lg px-4 py-3">
-            <i class="bi bi-journal-medical me-2"></i>Browse Disease Guide
+            <i class="bi bi-journal-medical me-2"></i>{{ t.btn_guide }}
           </a>
         </div>
 
         <div class="d-flex flex-wrap gap-4 mt-4 pt-2 text-secondary small">
           <div class="d-flex align-items-center gap-2">
             <i class="bi bi-check-circle-fill text-success"></i>
-            <span>Supports JPG, JPEG &amp; PNG</span>
+            <span>JPG, JPEG, PNG &amp; Mobile Camera</span>
           </div>
           <div class="d-flex align-items-center gap-2">
             <i class="bi bi-check-circle-fill text-success"></i>
-            <span>Instant Confidence Score</span>
+            <span>Grad-CAM Explainable AI</span>
           </div>
           <div class="d-flex align-items-center gap-2">
             <i class="bi bi-check-circle-fill text-success"></i>
-            <span>Farmer-Friendly Remedies</span>
+            <span>PDF Reports &amp; Scan History</span>
           </div>
         </div>
       </div>
@@ -52,49 +50,52 @@
               <i class="bi bi-activity me-2"></i>Model Status
             </h5>
             {% if model_info.model_ready %}
-              <span class="badge bg-success-subtle text-success border border-success-subtle px-3 py-2 rounded-pill">
-                <span class="status-dot bg-success me-1"></span>CNN Model Ready
-              </span>
+            <span class="badge bg-success-subtle text-success border border-success-subtle px-3 py-2 rounded-pill">
+              <span class="status-dot bg-success me-1"></span>CNN Model Ready
+            </span>
             {% else %}
-              <span class="badge bg-warning-subtle text-dark border border-warning px-3 py-2 rounded-pill">
-                Training Required
-              </span>
+            <span class="badge bg-warning-subtle text-dark border border-warning px-3 py-2 rounded-pill">
+              Training Required
+            </span>
             {% endif %}
           </div>
 
           {% if model_info.model_ready %}
-            <div class="row g-3 text-center mb-3">
-              <div class="col-6">
-                <div class="p-3 rounded-3 bg-light border">
-                  <div class="fs-3 fw-bold text-success">{{ model_info.num_classes }}</div>
-                  <div class="small text-muted">Crop Classes</div>
-                </div>
-              </div>
-              <div class="col-6">
-                <div class="p-3 rounded-3 bg-light border">
-                  <div class="fs-3 fw-bold text-success">
-                    {% if model_info.metadata.validation_accuracy %}
-                      {{ (model_info.metadata.validation_accuracy * 100) | round(1) }}%
-                    {% else %}
-                      N/A
-                    {% endif %}
-                  </div>
-                  <div class="small text-muted">Validation Accuracy</div>
-                </div>
+          <div class="row g-3 text-center mb-3">
+            <div class="col-6">
+              <div class="p-3 rounded-3 bg-light border">
+                <div class="fs-3 fw-bold text-success">{{ model_info.num_classes }}</div>
+                <div class="small text-muted">Crop Classes</div>
               </div>
             </div>
-            <p class="small text-muted mb-3">
-              Trained on the PlantVillage leaf dataset
-              {% if model_info.metadata.architecture %}
-                using <strong>{{ model_info.metadata.architecture }}</strong> CNN
-              {% endif %}
-              at {{ model_info.metadata.img_size or 160 }}x{{ model_info.metadata.img_size or 160 }} px resolution.
-            </p>
+            <div class="col-6">
+              <div class="p-3 rounded-3 bg-light border">
+                <div class="fs-3 fw-bold text-success">
+                  {% if model_info.metadata.validation_accuracy %}
+                  {{ (model_info.metadata.validation_accuracy * 100) | round(1) }}%
+                  {% else %}
+                  N/A
+                  {% endif %}
+                </div>
+                <div class="small text-muted">Validation Accuracy</div>
+              </div>
+            </div>
+          </div>
+          <p class="small text-muted mb-3">
+            Trained on the PlantVillage dataset
+            {% if model_info.metadata.architecture %}
+            using <strong>{{ model_info.metadata.architecture }}</strong> CNN
+            {% endif %}
+            ({{ model_info.metadata.img_size or 160 }}x{{ model_info.metadata.img_size or 160 }} px)
+            {% if model_info.tflite_ready and model_info.metadata.tflite_size_mb %}
+            • TFLite quantized: <strong>{{ model_info.metadata.tflite_size_mb }} MB</strong>
+            {% endif %}.
+          </p>
           {% else %}
-            <div class="alert alert-warning small mb-3">
-              No saved model file found yet. Run <code>python download_dataset.py</code> and
-              <code>python train_model.py</code> to train the CNN model.
-            </div>
+          <div class="alert alert-warning small mb-3">
+            No saved model file found yet. Run <code>python download_dataset.py --all-classes</code> and
+            <code>python train_model.py</code> to train the CNN model.
+          </div>
           {% endif %}
 
           <div class="bg-success-subtle bg-opacity-50 rounded-3 p-3 small">
@@ -104,7 +105,7 @@
             <ul class="mb-0 ps-3 text-secondary">
               <li>Capture one single leaf in bright, natural daylight.</li>
               <li>Keep diseased spots sharp and centered against a plain background.</li>
-              <li>Avoid blurry, dark, or distant whole-field shots.</li>
+              <li>Non-leaf or blurry images trigger a reliability warning automatically.</li>
             </ul>
           </div>
         </div>
@@ -118,7 +119,7 @@
     <div class="text-center mb-5">
       <h2 class="fw-bold text-dark">How CropGuard AI Helps Farmers</h2>
       <p class="text-muted mx-auto" style="max-width: 640px;">
-        Three simple steps from leaf photo to reliable disease diagnosis and field-ready crop protection guidance.
+        From smartphone leaf capture to explainable CNN heatmaps and downloadable field advisories.
       </p>
     </div>
 
@@ -128,9 +129,9 @@
           <div class="icon-circle mb-3">
             <i class="bi bi-cloud-arrow-up"></i>
           </div>
-          <h5 class="fw-bold">1. Upload Leaf Photo</h5>
+          <h5 class="fw-bold">1. Upload or Capture Leaf</h5>
           <p class="text-muted mb-0">
-            Take or upload a JPG, JPEG, or PNG leaf image from your phone or computer and preview it instantly before analysis.
+            Upload a JPG, JPEG, or PNG leaf photo or use your phone camera directly in the field with instant preview.
           </p>
         </div>
       </div>
@@ -140,9 +141,10 @@
           <div class="icon-circle mb-3">
             <i class="bi bi-diagram-3"></i>
           </div>
-          <h5 class="fw-bold">2. CNN Disease Analysis</h5>
+          <h5 class="fw-bold">2. CNN + Grad-CAM Analysis</h5>
           <p class="text-muted mb-0">
-            OpenCV and Pillow preprocess the leaf image, and our trained TensorFlow CNN calculates disease probabilities honestly.
+            Validates foliage likelihood, classifies crop disease honestly, and generates a Grad-CAM heatmap
+            highlighting affected spots.
           </p>
         </div>
       </div>
@@ -152,9 +154,10 @@
           <div class="icon-circle mb-3">
             <i class="bi bi-clipboard2-pulse"></i>
           </div>
-          <h5 class="fw-bold">3. Treatment &amp; Prevention</h5>
+          <h5 class="fw-bold">3. Advisory, History &amp; PDF</h5>
           <p class="text-muted mb-0">
-            Review clear symptoms, crop impact, recommended pesticides or fungicides, organic remedies, and watering tips.
+            Get treatments, pesticides, organic remedies, and watering tips—plus SQLite scan history and printable PDF
+            reports.
           </p>
         </div>
       </div>
@@ -170,18 +173,19 @@
         <div>
           <h4 class="fw-bold mb-1">Supported Crop &amp; Disease Classes</h4>
           <p class="text-muted small mb-0">
-            Currently trained to recognize {{ model_info.num_classes }} classes across major crops.
+            Currently trained to recognize {{ model_info.num_classes }} crop &amp; disease classes.
           </p>
         </div>
         <a href="{{ url_for('detect') }}" class="btn btn-agri">
-          <i class="bi bi-camera me-1"></i>Detect Disease Now
+          <i class="bi bi-camera me-1"></i>{{ t.btn_detect }}
         </a>
       </div>
       <div class="d-flex flex-wrap gap-2">
         {% for cls_name in model_info.classes %}
-          <span class="badge rounded-pill text-bg-light border border-success-subtle text-success-emphasis px-3 py-2 fw-normal">
-            <i class="bi bi-leaf me-1"></i>{{ cls_name }}
-          </span>
+        <span
+          class="badge rounded-pill text-bg-light border border-success-subtle text-success-emphasis px-3 py-2 fw-normal">
+          <i class="bi bi-leaf me-1"></i>{{ cls_name }}
+        </span>
         {% endfor %}
       </div>
     </div>

@@ -9,6 +9,8 @@
 document.addEventListener("DOMContentLoaded", () => {
   const dropzone = document.getElementById("uploadDropzone");
   const fileInput = document.getElementById("leafImageInput");
+  const cameraBtn = document.getElementById("cameraCaptureBtn");
+  const cameraInput = document.getElementById("cameraCaptureInput");
   const sampleInput = document.getElementById("sampleFilenameInput");
   const previewWrapper = document.getElementById("previewWrapper");
   const previewImg = document.getElementById("imagePreview");
@@ -121,6 +123,18 @@ document.addEventListener("DOMContentLoaded", () => {
 
     fileInput.addEventListener("change", (e) => {
       if (e.target.files && e.target.files.length > 0) {
+        handleSelectedFile(e.target.files[0]);
+      }
+    });
+  }
+
+  if (cameraBtn && cameraInput && fileInput) {
+    cameraBtn.addEventListener("click", () => cameraInput.click());
+    cameraInput.addEventListener("change", (e) => {
+      if (e.target.files && e.target.files.length > 0) {
+        const dt = new DataTransfer();
+        dt.items.add(e.target.files[0]);
+        fileInput.files = dt.files;
         handleSelectedFile(e.target.files[0]);
       }
     });

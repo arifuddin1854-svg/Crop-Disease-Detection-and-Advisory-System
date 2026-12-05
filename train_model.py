@@ -2,24 +2,26 @@
 CNN Model Training Script for Crop Disease Detection and Advisory System.
 
 Trains a Convolutional Neural Network (MobileNetV2 transfer learning or custom CNN)
-using TensorFlow/Keras on the dataset stored in `dataset/<class_name>/`, evaluates
-it on a stratified validation split, and saves:
+using TensorFlow/Keras on `dataset/<class_name>/`, applies field-robust data
+augmentation, evaluates on a stratified validation split, and exports:
   - model/crop_disease_model.h5
+  - model/crop_disease_model.tflite (dynamic-range quantized for lightweight deployment)
   - model/class_names.json
-  - model/model_metadata.json (real training/validation metrics & config)
+  - model/model_metadata.json
   - model/training_history.png
 
 Usage:
     python train_model.py
-    python train_model.py --epochs 10 --img-size 160 --arch mobilenetv2
+    python train_model.py --epochs 8 --img-size 160 --arch mobilenetv2
     python train_model.py --epochs 15 --arch custom
 """
 
 import argparse
+import gc
 import json
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, List, Tuple
+from typing import List, Tuple
 
 import matplotlib
 matplotlib.use("Agg")
@@ -33,33 +35,22 @@ from tensorflow.keras.callbacks import EarlyStopping, ModelCheckpoint, ReduceLRO
 def build_mobilenet_cnn(
     img_size: Tuple[int, int], num_classes: int
 ) -> tf.keras.Model:
-    """Build a MobileNetV2-based CNN classifier with data augmentation."""
-    data_augmentation = tf.keras.Sequential(
-        [
-            layers.RandomFlip("horizontal_and_vertical"),
-            layers.RandomRotation(0.15),
-            layers.RandomZoom(0.1),
-        ],
-        name="data_augmentation",
-    )
-
+    """Build a memory-efficient MobileNetV2-based CNN classifier."""
     base_model = tf.keras.applications.MobileNetV2(
         input_shape=(img_size[0], img_size[1], 3),
         include_top=False,
         weights="imagenet",
     )
-    # Freeze base initially; unfreeze top layers for fine-tuning
     base_model.trainable = True
-    for layer in base_model.layers[:-30]:
+    for layer in base_model.layers[:-10]:
         layer.trainable = False
 
     inputs = layers.Input(shape=(img_size[0], img_size[1], 3))
-    x = data_augmentation(inputs)
-    x = base_model(x, training=False)
+    x = base_model(inputs, training=False)
     x = layers.GlobalAveragePooling2D()(x)
     x = layers.BatchNormalization()(x)
     x = layers.Dropout(0.35)(x)
-    x = layers.Dense(192, activation="relu")(x)
+    x = layers.Dense(224, activation="relu")(x)
     x = layers.Dropout(0.25)(x)
     outputs = layers.Dense(num_classes, activation="softmax")(x)
 
@@ -80,8 +71,9 @@ def build_custom_cnn(
         [
             layers.Input(shape=(img_size[0], img_size[1], 3)),
             layers.RandomFlip("horizontal_and_vertical"),
-            layers.RandomRotation(0.15),
-            layers.RandomZoom(0.1),
+            layers.RandomRotation(0.2),
+            layers.RandomZoom(0.15),
+            layers.RandomContrast(0.15),
 
             layers.Conv2D(32, (3, 3), padding="same", activation="relu"),
             layers.BatchNormalization(),
@@ -100,7 +92,7 @@ def build_custom_cnn(
             layers.GlobalAveragePooling2D(),
 
             layers.Dropout(0.4),
-            layers.Dense(192, activation="relu"),
+            layers.Dense(224, activation="relu"),
             layers.Dropout(0.3),
             layers.Dense(num_classes, activation="softmax"),
         ],
@@ -140,6 +132,15 @@ def compute_f1_summary(
         else 0.0
     )
     return macro_f1, weighted_f1
+
+
+def export_tflite_model(model: tf.keras.Model, tflite_path: Path) -> float:
+    """Convert trained Keras model to quantized TensorFlow Lite format and return size in MB."""
+    converter = tf.lite.TFLiteConverter.from_keras_model(model)
+    converter.optimizations = [tf.lite.Optimize.DEFAULT]
+    tflite_bytes = converter.convert()
+    tflite_path.write_bytes(tflite_bytes)
+    return round(len(tflite_bytes) / (1024 * 1024), 2)
 
 
 def save_training_plot(history: tf.keras.callbacks.History, output_path: Path) -> None:
@@ -216,7 +217,12 @@ def prepare_datasets(
 
     class_names = list(train_ds.class_names)
 
-    def preprocess_batch(images: tf.Tensor, labels: tf.Tensor):
+    def augment_and_preprocess(images: tf.Tensor, labels: tf.Tensor):
+        images = tf.image.random_flip_left_right(images)
+        images = tf.image.random_flip_up_down(images)
+        images = tf.image.random_brightness(images, max_delta=20.0)
+        images = tf.image.random_contrast(images, lower=0.88, upper=1.12)
+        images = tf.clip_by_value(images, 0.0, 255.0)
         images = tf.cast(images, tf.float32)
         if preprocess_mode == "mobilenet_v2":
             images = (images / 127.5) - 1.0
@@ -224,16 +230,32 @@ def prepare_datasets(
             images = images / 255.0
         return images, labels
 
-    autotune = tf.data.AUTOTUNE
-    train_ds = train_ds.map(preprocess_batch, num_parallel_calls=autotune).prefetch(autotune)
-    val_ds = val_ds.map(preprocess_batch, num_parallel_calls=autotune).prefetch(autotune)
+    def preprocess_val(images: tf.Tensor, labels: tf.Tensor):
+        images = tf.cast(images, tf.float32)
+        if preprocess_mode == "mobilenet_v2":
+            images = (images / 127.5) - 1.0
+        else:
+            images = images / 255.0
+        return images, labels
+
+    train_ds = train_ds.map(augment_and_preprocess, num_parallel_calls=1).prefetch(1)
+    val_ds = val_ds.map(preprocess_val, num_parallel_calls=1).prefetch(1)
 
     return train_ds, val_ds, class_names
 
 
+class MemoryCleanupCallback(tf.keras.callbacks.Callback):
+    """Run Python garbage collection after each epoch to keep commit memory low."""
+
+    def on_epoch_end(self, epoch, logs=None):
+        gc.collect()
+
+
 def train(args: argparse.Namespace) -> None:
-    """Run full training, validation, and model export."""
+    """Run full training, validation, TFLite export, and artifact saving."""
     tf.keras.utils.set_random_seed(args.seed)
+    tf.config.threading.set_intra_op_parallelism_threads(2)
+    tf.config.threading.set_inter_op_parallelism_threads(2)
 
     img_size = (args.img_size, args.img_size)
     preprocess_mode = "mobilenet_v2" if args.arch == "mobilenetv2" else "rescale_0_1"
@@ -251,7 +273,7 @@ def train(args: argparse.Namespace) -> None:
         val_split=0.2,
         seed=args.seed,
     )
-    print(f"Detected {len(class_names)} classes: {class_names}")
+    print(f"Detected {len(class_names)} classes.")
 
     if args.arch == "mobilenetv2":
         print("Building MobileNetV2-based CNN architecture...")
@@ -285,6 +307,7 @@ def train(args: argparse.Namespace) -> None:
             min_lr=1e-6,
             verbose=1,
         ),
+        MemoryCleanupCallback(),
     ]
 
     history = model.fit(
@@ -294,7 +317,6 @@ def train(args: argparse.Namespace) -> None:
         callbacks=callbacks,
     )
 
-    # Load best saved checkpoint and compute genuine validation metrics
     best_model = tf.keras.models.load_model(str(model_path))
     val_loss, val_accuracy = best_model.evaluate(val_ds, verbose=0)
 
@@ -309,7 +331,9 @@ def train(args: argparse.Namespace) -> None:
         y_true=y_true, y_pred=y_pred, num_classes=len(class_names)
     )
 
-    # Save artifacts
+    tflite_path = model_dir / "crop_disease_model.tflite"
+    tflite_size_mb = export_tflite_model(best_model, tflite_path)
+
     class_names_path = model_dir / "class_names.json"
     class_names_path.write_text(json.dumps(class_names, indent=2), encoding="utf-8")
 
@@ -330,6 +354,8 @@ def train(args: argparse.Namespace) -> None:
         "validation_loss": round(float(val_loss), 4),
         "macro_f1": round(macro_f1, 4),
         "weighted_f1": round(weighted_f1, 4),
+        "h5_size_mb": round(model_path.stat().st_size / (1024 * 1024), 2),
+        "tflite_size_mb": tflite_size_mb,
         "trained_at_utc": datetime.now(timezone.utc).isoformat(),
     }
 
@@ -337,7 +363,8 @@ def train(args: argparse.Namespace) -> None:
     metadata_path.write_text(json.dumps(metadata, indent=2), encoding="utf-8")
 
     print("\n=== Training Complete (Genuine Validation Results) ===")
-    print(f"Model saved to:        {model_path.resolve()}")
+    print(f"Keras model saved to:  {model_path.resolve()} ({metadata['h5_size_mb']} MB)")
+    print(f"TFLite model saved to: {tflite_path.resolve()} ({tflite_size_mb} MB)")
     print(f"Class names saved to:  {class_names_path.resolve()}")
     print(f"Metadata saved to:     {metadata_path.resolve()}")
     print(f"Training plot saved:   {plot_path.resolve()}")
@@ -378,14 +405,14 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--batch-size",
         type=int,
-        default=32,
-        help="Training batch size (default: 32)",
+        default=24,
+        help="Training batch size (default: 24)",
     )
     parser.add_argument(
         "--epochs",
         type=int,
-        default=10,
-        help="Maximum training epochs (default: 10)",
+        default=8,
+        help="Maximum training epochs (default: 8)",
     )
     parser.add_argument(
         "--seed",

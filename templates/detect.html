@@ -1,13 +1,13 @@
 {% extends "base.html" %}
 
-{% block title %}Detect Disease | Crop Disease Detection and Advisory System{% endblock %}
+{% block title %}{{ t.nav_detect }} | CropGuard AI{% endblock %}
 
 {% block content %}
 <div class="loading-overlay" id="loadingOverlay">
   <div class="text-center p-4 bg-white rounded-4 shadow border">
     <div class="spinner-border text-success mb-3" style="width: 3rem; height: 3rem;" role="status"></div>
     <h5 class="fw-bold text-success mb-1">Analyzing Leaf Image...</h5>
-    <p class="text-muted small mb-0">Running OpenCV preprocessing and CNN classification</p>
+    <p class="text-muted small mb-0">Running OpenCV preprocessing, CNN classification &amp; Grad-CAM heatmap</p>
   </div>
 </div>
 
@@ -17,10 +17,10 @@
       <div class="col-lg-10">
         <div class="text-center mb-4">
           <h1 class="fw-bold text-success">
-            <i class="bi bi-camera-fill me-2"></i>Upload Crop Leaf Image
+            <i class="bi bi-camera-fill me-2"></i>{{ t.detect_title }}
           </h1>
           <p class="text-muted">
-            Upload a clear photo of an affected or healthy leaf (JPG, JPEG, PNG) to detect disease and view remedies.
+            {{ t.detect_sub }}
           </p>
         </div>
 
@@ -31,7 +31,7 @@
             </h6>
             <p class="mb-0 small">
               Before running predictions, download the dataset and train the CNN model:
-              <code>python download_dataset.py</code> followed by <code>python train_model.py</code>.
+              <code>python download_dataset.py --all-classes</code> followed by <code>python train_model.py</code>.
             </p>
           </div>
         {% endif %}
@@ -39,7 +39,7 @@
         <div id="clientValidationAlert" class="alert alert-danger d-none" role="alert"></div>
 
         <div class="row g-4">
-          <!-- Upload & Preview Column -->
+          <!-- Upload, Camera Capture & Preview Column -->
           <div class="col-lg-7">
             <div class="agri-card p-4 h-100">
               <form
@@ -56,6 +56,13 @@
                   class="d-none"
                 />
                 <input
+                  type="file"
+                  id="cameraCaptureInput"
+                  accept="image/*"
+                  capture="environment"
+                  class="d-none"
+                />
+                <input
                   type="hidden"
                   id="sampleFilenameInput"
                   name="sample_filename"
@@ -64,11 +71,21 @@
 
                 <div id="uploadDropzone" class="upload-dropzone mb-3">
                   <i class="bi bi-cloud-arrow-up-fill text-success display-5 d-block mb-2"></i>
-                  <h5 class="fw-bold text-dark mb-1">Drag &amp; Drop Leaf Image Here</h5>
-                  <p class="text-muted small mb-2">or click to browse from your device</p>
+                  <h5 class="fw-bold text-dark mb-1">{{ t.drop_title }}</h5>
+                  <p class="text-muted small mb-2">{{ t.drop_sub }}</p>
                   <span class="badge bg-success-subtle text-success border border-success-subtle">
                     Supported: JPG, JPEG, PNG (Max 8 MB)
                   </span>
+                </div>
+
+                <div class="d-grid mb-3">
+                  <button
+                    type="button"
+                    id="cameraCaptureBtn"
+                    class="btn btn-outline-agri"
+                  >
+                    <i class="bi bi-camera-video me-2"></i>{{ t.btn_camera }}
+                  </button>
                 </div>
 
                 <!-- Live Preview Before Prediction -->
@@ -96,7 +113,7 @@
                     class="btn btn-agri btn-lg py-3"
                     disabled
                   >
-                    <i class="bi bi-cpu me-2"></i>Analyze Leaf &amp; Detect Disease
+                    <i class="bi bi-cpu me-2"></i>{{ t.btn_analyze }}
                   </button>
                 </div>
               </form>
@@ -113,13 +130,13 @@
                 <li>Focus closely on <strong>one leaf</strong> showing symptoms.</li>
                 <li>Use natural daylight and avoid harsh shadows.</li>
                 <li>Keep the camera steady so spots and edges are sharp.</li>
-                <li>If confidence is below <strong>60%</strong>, the system warns you instead of guessing.</li>
+                <li>Non-leaf images or predictions below <strong>60%</strong> trigger an uncertainty alert.</li>
               </ul>
             </div>
 
             <div class="agri-card p-4">
               <h5 class="fw-bold text-success mb-2">
-                <i class="bi bi-images me-2"></i>Try Sample Test Images
+                <i class="bi bi-images me-2"></i>{{ t.samples_title }}
               </h5>
               <p class="small text-muted mb-3">
                 Click any held-out PlantVillage test leaf below to preview and analyze it immediately:
@@ -147,8 +164,7 @@
                 </div>
               {% else %}
                 <div class="alert alert-light border small text-muted mb-0">
-                  No sample images found in <code>static/samples/</code> yet. Run
-                  <code>python download_dataset.py</code> to populate unseen sample test leaves.
+                  No sample images found in <code>static/samples/</code> yet.
                 </div>
               {% endif %}
             </div>

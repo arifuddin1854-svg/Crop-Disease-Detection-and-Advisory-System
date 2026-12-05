@@ -1,14 +1,20 @@
 """
-Flask Web Application for Crop Disease Detection and Advisory System.
+Flask Web Application for Crop Disease Detection and Advisory System (CropGuard AI).
 
-Connects the Bootstrap frontend with a trained TensorFlow/Keras CNN model
-and OpenCV/Pillow image preprocessing pipeline to detect crop diseases
-from leaf images and provide actionable farmer advisories.
+Features:
+- TensorFlow/Keras CNN disease detection (all 38 PlantVillage classes when trained)
+- OpenCV & Pillow validation + plant-foliage likelihood check + Grad-CAM heatmaps
+- Honest uncertainty & non-leaf detection (confidence + entropy + foliage checks)
+- Farmer-friendly disease info & remedies + downloadable PDF reports
+- SQLite field scan history & automatic orphan upload cleanup
+- Multi-language UI switcher (English, Hindi, Telugu, Spanish)
 """
 
 import json
+import math
 import os
 import shutil
+import time
 import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -17,29 +23,50 @@ import numpy as np
 import tensorflow as tf
 from flask import (
     Flask,
+    Response,
     flash,
     jsonify,
     redirect,
     render_template,
     request,
+    session,
     url_for,
 )
 from werkzeug.utils import secure_filename
 
+from database import (
+    clear_scans,
+    delete_scan,
+    get_referenced_filenames,
+    get_scan,
+    get_scan_stats,
+    init_db,
+    list_scans,
+    save_scan,
+)
 from disease_info import format_class_label, get_disease_advisory
-from image_utils import is_allowed_filename, validate_and_preprocess_image
+from image_utils import (
+    generate_gradcam_overlay,
+    is_allowed_filename,
+    validate_and_preprocess_image,
+)
+from pdf_report import build_advisory_pdf
+from translations import SUPPORTED_LANGUAGES, TRANSLATIONS, get_translations
 
 BASE_DIR = Path(__file__).resolve().parent
 UPLOAD_FOLDER = BASE_DIR / "static" / "uploads"
 SAMPLES_FOLDER = BASE_DIR / "static" / "samples"
 MODEL_DIR = BASE_DIR / "model"
 MODEL_PATH = MODEL_DIR / "crop_disease_model.h5"
+TFLITE_PATH = MODEL_DIR / "crop_disease_model.tflite"
 CLASS_NAMES_PATH = MODEL_DIR / "class_names.json"
 METADATA_PATH = MODEL_DIR / "model_metadata.json"
 
-# Predictions below 60% confidence are flagged as uncertain instead of presenting
-# a low-confidence guess as a definitive diagnosis.
+# Reliability thresholds
 CONFIDENCE_THRESHOLD = 0.60
+ENTROPY_THRESHOLD = 0.62
+LEAF_LIKELIHOOD_THRESHOLD = 0.25
+UPLOAD_RETENTION_HOURS = int(os.environ.get("UPLOAD_RETENTION_HOURS", "24"))
 
 app = Flask(__name__)
 app.config["SECRET_KEY"] = os.environ.get(
@@ -50,15 +77,36 @@ app.config["MAX_CONTENT_LENGTH"] = 8 * 1024 * 1024  # 8 MB upload limit
 
 UPLOAD_FOLDER.mkdir(parents=True, exist_ok=True)
 SAMPLES_FOLDER.mkdir(parents=True, exist_ok=True)
+init_db()
 
-# Cached model artifacts loaded on demand
 _cached_model: Optional[tf.keras.Model] = None
 _cached_classes: Optional[List[str]] = None
 _cached_metadata: Optional[Dict[str, Any]] = None
 
 
+@app.before_request
+def handle_language_param():
+    """Persist optional ?lang= query parameter in the user session."""
+    req_lang = request.args.get("lang")
+    if req_lang and req_lang in TRANSLATIONS:
+        session["lang"] = req_lang
+
+
+@app.context_processor
+def inject_i18n():
+    """Inject active language code and translation strings into all Jinja templates."""
+    lang = session.get("lang", "en")
+    if lang not in TRANSLATIONS:
+        lang = "en"
+    return {
+        "lang": lang,
+        "t": get_translations(lang),
+        "supported_languages": SUPPORTED_LANGUAGES,
+    }
+
+
 def load_model_artifacts() -> Tuple[Optional[tf.keras.Model], List[str], Dict[str, Any]]:
-    """Load the saved CNN model, class labels, and training metadata if available."""
+    """Load the saved CNN model, class labels, and metadata lazily."""
     global _cached_model, _cached_classes, _cached_metadata
 
     if _cached_model is not None and _cached_classes is not None and _cached_metadata is not None:
@@ -80,6 +128,14 @@ def load_model_artifacts() -> Tuple[Optional[tf.keras.Model], List[str], Dict[st
     return _cached_model, _cached_classes, _cached_metadata
 
 
+def invalidate_model_cache() -> None:
+    """Clear cached model artifacts (useful in tests or after retraining)."""
+    global _cached_model, _cached_classes, _cached_metadata
+    _cached_model = None
+    _cached_classes = None
+    _cached_metadata = None
+
+
 def get_model_summary_info() -> Dict[str, Any]:
     """Read model metadata without forcing a full model load on the home page."""
     if METADATA_PATH.exists() and CLASS_NAMES_PATH.exists():
@@ -87,6 +143,7 @@ def get_model_summary_info() -> Dict[str, Any]:
         classes = json.loads(CLASS_NAMES_PATH.read_text(encoding="utf-8"))
         return {
             "model_ready": MODEL_PATH.exists(),
+            "tflite_ready": TFLITE_PATH.exists(),
             "num_classes": len(classes),
             "classes": [format_class_label(c) for c in classes],
             "raw_classes": classes,
@@ -94,6 +151,7 @@ def get_model_summary_info() -> Dict[str, Any]:
         }
     return {
         "model_ready": False,
+        "tflite_ready": False,
         "num_classes": 0,
         "classes": [],
         "raw_classes": [],
@@ -119,8 +177,38 @@ def list_sample_images() -> List[Dict[str, str]]:
     return samples
 
 
-def run_disease_prediction(image_path: Path) -> Dict[str, Any]:
-    """Validate, preprocess, and classify an image using the trained CNN."""
+def cleanup_old_uploads(max_age_hours: int = UPLOAD_RETENTION_HOURS) -> int:
+    """Remove orphaned upload files older than max_age_hours while preserving DB-referenced files."""
+    if not UPLOAD_FOLDER.exists():
+        return 0
+    cutoff = time.time() - (max_age_hours * 3600)
+    referenced = get_referenced_filenames()
+    removed = 0
+    for item in UPLOAD_FOLDER.iterdir():
+        if not item.is_file() or item.name == ".gitkeep":
+            continue
+        if item.name in referenced:
+            continue
+        if item.stat().st_mtime < cutoff:
+            item.unlink(missing_ok=True)
+            removed += 1
+    return removed
+
+
+def _normalized_entropy(probs: np.ndarray) -> float:
+    """Compute normalized Shannon entropy [0.0, 1.0] across predicted class probabilities."""
+    n = len(probs)
+    if n <= 1:
+        return 0.0
+    clipped = np.clip(probs.astype(np.float64), 1e-12, 1.0)
+    entropy = float(-np.sum(clipped * np.log(clipped)))
+    return entropy / math.log(n)
+
+
+def run_disease_prediction(
+    image_path: Path, gradcam_path: Optional[Path] = None
+) -> Dict[str, Any]:
+    """Validate, preprocess, classify an image with the CNN, and generate Grad-CAM."""
     model, class_names, metadata = load_model_artifacts()
     if model is None or not class_names:
         raise RuntimeError(
@@ -144,6 +232,8 @@ def run_disease_prediction(image_path: Path) -> Dict[str, Any]:
     top_prob = float(probabilities[top_idx])
     top_class = class_names[top_idx]
     confidence_pct = round(top_prob * 100.0, 2)
+    norm_entropy = _normalized_entropy(probabilities)
+    leaf_likelihood = float(image_meta.get("leaf_likelihood", 1.0))
 
     top_predictions = []
     for idx in sorted_indices[:3]:
@@ -156,19 +246,49 @@ def run_disease_prediction(image_path: Path) -> Dict[str, Any]:
             }
         )
 
-    is_uncertain = top_prob < CONFIDENCE_THRESHOLD
+    leaf_warning = leaf_likelihood < LEAF_LIKELIHOOD_THRESHOLD
+    is_uncertain = (
+        (top_prob < CONFIDENCE_THRESHOLD)
+        or (norm_entropy > ENTROPY_THRESHOLD)
+        or leaf_warning
+    )
+
+    gradcam_generated = False
+    if gradcam_path is not None:
+        generated = generate_gradcam_overlay(
+            model=model,
+            batch_array=batch_array,
+            original_image_path=image_path,
+            output_path=gradcam_path,
+            class_index=top_idx,
+        )
+        gradcam_generated = generated is not None
+
     advisory = get_disease_advisory(top_class)
 
     return {
         "raw_label": top_class,
         "confidence": confidence_pct,
         "confidence_threshold": round(CONFIDENCE_THRESHOLD * 100.0, 0),
+        "normalized_entropy": round(norm_entropy, 3),
+        "leaf_likelihood": leaf_likelihood,
+        "leaf_warning": leaf_warning,
         "is_uncertain": is_uncertain,
+        "gradcam_generated": gradcam_generated,
         "top_predictions": top_predictions,
         "image_meta": image_meta,
         "advisory": advisory,
         "model_metadata": metadata,
     }
+
+
+@app.route("/set-language/<lang_code>")
+def set_language(lang_code: str):
+    """Switch active UI language and return to referring page."""
+    if lang_code in TRANSLATIONS:
+        session["lang"] = lang_code
+    next_url = request.referrer or url_for("home")
+    return redirect(next_url)
 
 
 @app.route("/")
@@ -180,7 +300,7 @@ def home():
 
 @app.route("/detect")
 def detect():
-    """Render the leaf image upload & preview page."""
+    """Render the leaf image upload, camera capture, and preview page."""
     model_info = get_model_summary_info()
     samples = list_sample_images()
     return render_template("detect.html", model_info=model_info, samples=samples)
@@ -200,12 +320,15 @@ def diseases():
 
 @app.route("/predict", methods=["POST"])
 def predict():
-    """Handle leaf image upload or sample selection and render the results dashboard."""
+    """Handle leaf image upload/camera/sample, run CNN + Grad-CAM, log to SQLite, and render dashboard."""
+    cleanup_old_uploads()
+
     uploaded_file = request.files.get("leaf_image")
     sample_filename = (request.form.get("sample_filename") or "").strip()
 
     saved_path: Optional[Path] = None
-    image_rel_url = ""
+    saved_filename = ""
+    source_name = ""
 
     if uploaded_file and uploaded_file.filename:
         original_name = secure_filename(uploaded_file.filename)
@@ -216,10 +339,10 @@ def predict():
             )
             return redirect(url_for("detect"))
 
-        unique_name = f"{uuid.uuid4().hex[:12]}_{original_name}"
-        saved_path = UPLOAD_FOLDER / unique_name
+        saved_filename = f"{uuid.uuid4().hex[:12]}_{original_name}"
+        saved_path = UPLOAD_FOLDER / saved_filename
         uploaded_file.save(str(saved_path))
-        image_rel_url = url_for("static", filename=f"uploads/{unique_name}")
+        source_name = original_name
 
     elif sample_filename:
         safe_sample = secure_filename(sample_filename)
@@ -228,21 +351,23 @@ def predict():
             flash("Selected sample image was not found.", "danger")
             return redirect(url_for("detect"))
 
-        unique_name = f"sample_{uuid.uuid4().hex[:8]}_{safe_sample}"
-        saved_path = UPLOAD_FOLDER / unique_name
+        saved_filename = f"sample_{uuid.uuid4().hex[:8]}_{safe_sample}"
+        saved_path = UPLOAD_FOLDER / saved_filename
         shutil.copy2(sample_src, saved_path)
-        image_rel_url = url_for("static", filename=f"uploads/{unique_name}")
+        source_name = safe_sample
 
     else:
-        flash("Please select or drag-and-drop a leaf image before predicting.", "warning")
+        flash("Please select, capture, or drag-and-drop a leaf image before predicting.", "warning")
         return redirect(url_for("detect"))
 
+    gradcam_filename = f"gradcam_{uuid.uuid4().hex[:10]}.png"
+    gradcam_path = UPLOAD_FOLDER / gradcam_filename
+
     try:
-        result = run_disease_prediction(saved_path)
+        result = run_disease_prediction(saved_path, gradcam_path=gradcam_path)
     except ValueError as val_err:
-        # Remove invalid file from uploads
-        if saved_path and saved_path.exists():
-            saved_path.unlink(missing_ok=True)
+        saved_path.unlink(missing_ok=True)
+        gradcam_path.unlink(missing_ok=True)
         flash(str(val_err), "danger")
         return redirect(url_for("detect"))
     except RuntimeError as rt_err:
@@ -250,22 +375,154 @@ def predict():
         return redirect(url_for("detect"))
     except Exception as exc:
         app.logger.exception("Unexpected prediction failure: %s", exc)
+        saved_path.unlink(missing_ok=True)
+        gradcam_path.unlink(missing_ok=True)
         flash(
             "An unexpected error occurred while analyzing the image. Please try another leaf photo.",
             "danger",
         )
         return redirect(url_for("detect"))
 
+    actual_gradcam = gradcam_filename if result["gradcam_generated"] else ""
+    adv = result["advisory"]
+
+    scan_id = save_scan(
+        {
+            "source_name": source_name,
+            "image_filename": saved_filename,
+            "gradcam_filename": actual_gradcam,
+            "raw_label": result["raw_label"],
+            "crop": adv["crop"],
+            "disease_name": adv["disease_name"],
+            "confidence": result["confidence"],
+            "severity": adv["severity"],
+            "is_healthy": adv["is_healthy"],
+            "is_uncertain": result["is_uncertain"],
+            "leaf_likelihood": result["leaf_likelihood"],
+            "top_predictions": result["top_predictions"],
+            "image_meta": result["image_meta"],
+        }
+    )
+
+    image_url = url_for("static", filename=f"uploads/{saved_filename}")
+    gradcam_url = (
+        url_for("static", filename=f"uploads/{actual_gradcam}")
+        if actual_gradcam
+        else None
+    )
+
     return render_template(
         "result.html",
-        image_url=image_rel_url,
+        image_url=image_url,
+        gradcam_url=gradcam_url,
+        scan_id=scan_id,
         result=result,
+    )
+
+
+@app.route("/history")
+def history():
+    """Display past scan history and summary statistics."""
+    scans = list_scans(limit=100)
+    stats = get_scan_stats()
+    return render_template("history.html", scans=scans, stats=stats)
+
+
+@app.route("/history/<int:scan_id>")
+def view_scan(scan_id: int):
+    """Re-open a historical diagnosis on the Results dashboard."""
+    scan = get_scan(scan_id)
+    if not scan:
+        flash("Scan record not found.", "warning")
+        return redirect(url_for("history"))
+
+    advisory = get_disease_advisory(scan["raw_label"])
+    result = {
+        "raw_label": scan["raw_label"],
+        "confidence": scan["confidence"],
+        "confidence_threshold": round(CONFIDENCE_THRESHOLD * 100.0, 0),
+        "leaf_likelihood": scan["leaf_likelihood"],
+        "leaf_warning": scan["leaf_likelihood"] < LEAF_LIKELIHOOD_THRESHOLD,
+        "is_uncertain": scan["is_uncertain"],
+        "top_predictions": scan["top_predictions"],
+        "image_meta": scan["image_meta"],
+        "advisory": advisory,
+    }
+    image_url = url_for("static", filename=f"uploads/{scan['image_filename']}")
+    gradcam_url = (
+        url_for("static", filename=f"uploads/{scan['gradcam_filename']}")
+        if scan.get("gradcam_filename")
+        else None
+    )
+    return render_template(
+        "result.html",
+        image_url=image_url,
+        gradcam_url=gradcam_url,
+        scan_id=scan_id,
+        result=result,
+    )
+
+
+@app.route("/history/<int:scan_id>/delete", methods=["POST"])
+def remove_scan(scan_id: int):
+    """Delete a scan record and its associated image/heatmap files."""
+    deleted = delete_scan(scan_id)
+    if deleted:
+        for fname in (deleted.get("image_filename"), deleted.get("gradcam_filename")):
+            if fname:
+                (UPLOAD_FOLDER / fname).unlink(missing_ok=True)
+        flash("Scan record removed from history.", "success")
+    return redirect(url_for("history"))
+
+
+@app.route("/history/clear", methods=["POST"])
+def clear_all_history():
+    """Delete all scan records and clean up associated upload files."""
+    deleted_rows = clear_scans()
+    for row in deleted_rows:
+        for fname in (row.get("image_filename"), row.get("gradcam_filename")):
+            if fname:
+                (UPLOAD_FOLDER / fname).unlink(missing_ok=True)
+    flash("All scan history cleared.", "success")
+    return redirect(url_for("history"))
+
+
+@app.route("/report/<int:scan_id>/pdf")
+def download_pdf(scan_id: int):
+    """Generate and download a formatted PDF advisory report for a scan."""
+    scan = get_scan(scan_id)
+    if not scan:
+        flash("Scan record not found for PDF generation.", "warning")
+        return redirect(url_for("history"))
+
+    advisory = get_disease_advisory(scan["raw_label"])
+    leaf_path = UPLOAD_FOLDER / scan["image_filename"] if scan.get("image_filename") else None
+    gradcam_path = (
+        UPLOAD_FOLDER / scan["gradcam_filename"]
+        if scan.get("gradcam_filename")
+        else None
+    )
+
+    pdf_bytes = build_advisory_pdf(
+        scan=scan,
+        advisory=advisory,
+        leaf_image_path=leaf_path,
+        gradcam_image_path=gradcam_path,
+    )
+    return Response(
+        pdf_bytes,
+        mimetype="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="CropGuard_Report_{scan_id}.pdf"'
+        },
     )
 
 
 @app.route("/api/predict", methods=["POST"])
 def api_predict():
     """JSON prediction endpoint for programmatic testing and integration."""
+    cleanup_old_uploads()
+
     uploaded_file = request.files.get("leaf_image")
     if not uploaded_file or not uploaded_file.filename:
         return jsonify({"error": "No 'leaf_image' file provided."}), 400
@@ -281,10 +538,14 @@ def api_predict():
     saved_path = UPLOAD_FOLDER / unique_name
     uploaded_file.save(str(saved_path))
 
+    gradcam_name = f"api_gradcam_{uuid.uuid4().hex[:10]}.png"
+    gradcam_path = UPLOAD_FOLDER / gradcam_name
+
     try:
-        result = run_disease_prediction(saved_path)
+        result = run_disease_prediction(saved_path, gradcam_path=gradcam_path)
     except ValueError as val_err:
         saved_path.unlink(missing_ok=True)
+        gradcam_path.unlink(missing_ok=True)
         return jsonify({"error": str(val_err)}), 400
     except RuntimeError as rt_err:
         return jsonify({"error": str(rt_err)}), 503
@@ -292,6 +553,11 @@ def api_predict():
     return jsonify(
         {
             "image_url": url_for("static", filename=f"uploads/{unique_name}"),
+            "gradcam_url": (
+                url_for("static", filename=f"uploads/{gradcam_name}")
+                if result["gradcam_generated"]
+                else None
+            ),
             **result,
         }
     )

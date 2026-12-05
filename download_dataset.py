@@ -54,6 +54,8 @@ SAMPLE_CLASSES = [
     ("Corn_(maize)___Common_rust_", "corn_common_rust.jpg"),
     ("Apple___Apple_scab", "apple_scab.jpg"),
     ("Pepper,_bell___Bacterial_spot", "pepper_bacterial_spot.jpg"),
+    ("Grape___Black_rot", "grape_black_rot.jpg"),
+    ("Strawberry___Leaf_scorch", "strawberry_leaf_scorch.jpg"),
 ]
 
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png"}

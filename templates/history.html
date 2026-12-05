@@ -1,0 +1,132 @@
+{% extends "base.html" %}
+
+{% block title %}{{ t.nav_history }} | CropGuard AI{% endblock %}
+
+{% block content %}
+<section class="py-5">
+  <div class="container">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
+      <div>
+        <h1 class="fw-bold text-success mb-1">
+          <i class="bi bi-clock-history me-2"></i>{{ t.history_title }}
+        </h1>
+        <p class="text-muted mb-0">{{ t.history_sub }}</p>
+      </div>
+      <div class="d-flex gap-2">
+        <a href="{{ url_for('detect') }}" class="btn btn-agri">
+          <i class="bi bi-plus-lg me-1"></i>{{ t.btn_detect }}
+        </a>
+        {% if scans %}
+          <form action="{{ url_for('clear_all_history') }}" method="POST" onsubmit="return confirm('Clear all saved scan history?');">
+            <button type="submit" class="btn btn-outline-danger">
+              <i class="bi bi-trash me-1"></i>Clear All
+            </button>
+          </form>
+        {% endif %}
+      </div>
+    </div>
+
+    <!-- Summary Stats -->
+    <div class="row g-3 mb-4">
+      <div class="col-6 col-md-3">
+        <div class="agri-card p-3 text-center">
+          <div class="fs-3 fw-bold text-dark">{{ stats.total }}</div>
+          <div class="small text-muted">Total Scans</div>
+        </div>
+      </div>
+      <div class="col-6 col-md-3">
+        <div class="agri-card p-3 text-center">
+          <div class="fs-3 fw-bold text-success">{{ stats.healthy }}</div>
+          <div class="small text-muted">Healthy</div>
+        </div>
+      </div>
+      <div class="col-6 col-md-3">
+        <div class="agri-card p-3 text-center">
+          <div class="fs-3 fw-bold text-danger">{{ stats.diseased }}</div>
+          <div class="small text-muted">Diseased</div>
+        </div>
+      </div>
+      <div class="col-6 col-md-3">
+        <div class="agri-card p-3 text-center">
+          <div class="fs-3 fw-bold text-warning">{{ stats.uncertain }}</div>
+          <div class="small text-muted">Uncertain</div>
+        </div>
+      </div>
+    </div>
+
+    {% if scans %}
+      <div class="agri-card overflow-hidden">
+        <div class="table-responsive">
+          <table class="table table-hover align-middle mb-0">
+            <thead class="table-success">
+              <tr>
+                <th>Leaf</th>
+                <th>Crop &amp; Diagnosis</th>
+                <th>Confidence</th>
+                <th>Status</th>
+                <th>Date</th>
+                <th class="text-end">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for scan in scans %}
+                <tr>
+                  <td style="width: 72px;">
+                    <img
+                      src="{{ url_for('static', filename='uploads/' + scan.image_filename) }}"
+                      alt="{{ scan.disease_name }}"
+                      class="rounded border"
+                      style="width: 54px; height: 54px; object-fit: cover;"
+                    />
+                  </td>
+                  <td>
+                    <div class="fw-bold text-dark">{{ scan.disease_name }}</div>
+                    <div class="small text-muted">{{ scan.crop }} • {{ scan.source_name }}</div>
+                  </td>
+                  <td>
+                    <span class="fw-semibold">{{ scan.confidence }}%</span>
+                  </td>
+                  <td>
+                    {% if scan.is_uncertain %}
+                      <span class="badge bg-warning text-dark">Uncertain</span>
+                    {% elif scan.is_healthy %}
+                      <span class="badge bg-success">Healthy</span>
+                    {% else %}
+                      <span class="badge bg-danger-subtle text-danger border border-danger-subtle">{{ scan.severity }}</span>
+                    {% endif %}
+                  </td>
+                  <td class="small text-muted">{{ scan.created_at }}</td>
+                  <td class="text-end">
+                    <div class="btn-group btn-group-sm">
+                      <a href="{{ url_for('view_scan', scan_id=scan.id) }}" class="btn btn-outline-success" title="View Report">
+                        <i class="bi bi-eye"></i>
+                      </a>
+                      <a href="{{ url_for('download_pdf', scan_id=scan.id) }}" class="btn btn-outline-primary" title="Download PDF">
+                        <i class="bi bi-file-earmark-pdf"></i>
+                      </a>
+                      <form action="{{ url_for('remove_scan', scan_id=scan.id) }}" method="POST" class="d-inline">
+                        <button type="submit" class="btn btn-outline-danger" title="Delete">
+                          <i class="bi bi-trash"></i>
+                        </button>
+                      </form>
+                    </div>
+                  </td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    {% else %}
+      <div class="agri-card p-5 text-center">
+        <i class="bi bi-inbox display-4 text-success mb-3 d-block"></i>
+        <h5 class="fw-bold">No Leaf Scans Recorded Yet</h5>
+        <p class="text-muted mb-3">Upload or capture a leaf photo to log your first crop health diagnosis.</p>
+        <a href="{{ url_for('detect') }}" class="btn btn-agri">
+          <i class="bi bi-camera me-1"></i>{{ t.btn_detect }}
+        </a>
+      </div>
+    {% endif %}
+  </div>
+</section>
+{% endblock %}

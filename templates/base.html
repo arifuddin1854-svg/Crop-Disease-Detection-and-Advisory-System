@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="{{ lang }}">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -42,7 +42,7 @@
               class="nav-link {% if request.endpoint == 'home' %}active{% endif %}"
               href="{{ url_for('home') }}"
             >
-              <i class="bi bi-house-door me-1"></i>Home
+              <i class="bi bi-house-door me-1"></i>{{ t.nav_home }}
             </a>
           </li>
           <li class="nav-item">
@@ -50,7 +50,15 @@
               class="nav-link {% if request.endpoint in ['detect', 'predict'] %}active{% endif %}"
               href="{{ url_for('detect') }}"
             >
-              <i class="bi bi-camera me-1"></i>Detect Disease
+              <i class="bi bi-camera me-1"></i>{{ t.nav_detect }}
+            </a>
+          </li>
+          <li class="nav-item">
+            <a
+              class="nav-link {% if request.endpoint in ['history', 'view_scan'] %}active{% endif %}"
+              href="{{ url_for('history') }}"
+            >
+              <i class="bi bi-clock-history me-1"></i>{{ t.nav_history }}
             </a>
           </li>
           <li class="nav-item">
@@ -58,8 +66,31 @@
               class="nav-link {% if request.endpoint == 'diseases' %}active{% endif %}"
               href="{{ url_for('diseases') }}"
             >
-              <i class="bi bi-book me-1"></i>Disease Guide
+              <i class="bi bi-book me-1"></i>{{ t.nav_guide }}
             </a>
+          </li>
+          <li class="nav-item dropdown ms-lg-2">
+            <a
+              class="nav-link dropdown-toggle border border-light border-opacity-25 rounded-3 px-2"
+              href="#"
+              role="button"
+              data-bs-toggle="dropdown"
+              aria-expanded="false"
+            >
+              <i class="bi bi-translate me-1"></i>{{ lang | upper }}
+            </a>
+            <ul class="dropdown-menu dropdown-menu-end">
+              {% for item in supported_languages %}
+                <li>
+                  <a
+                    class="dropdown-item {% if item.code == lang %}active bg-success{% endif %}"
+                    href="{{ url_for('set_language', lang_code=item.code) }}"
+                  >
+                    {{ item.name }}
+                  </a>
+                </li>
+              {% endfor %}
+            </ul>
           </li>
         </ul>
       </div>
@@ -92,7 +123,7 @@
             Crop Disease Detection and Advisory System
           </span>
           <div class="small text-white-50 mt-1">
-            Powered by TensorFlow/Keras CNN, OpenCV, Pillow &amp; Flask for farmer-friendly crop health support.
+            Powered by TensorFlow/Keras CNN, TFLite, Grad-CAM, OpenCV, Pillow &amp; Flask.
           </div>
         </div>
         <div class="col-md-5 text-center text-md-end small text-white-50">

@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 
-{% block title %}Detection Results | Crop Disease Detection and Advisory System{% endblock %}
+{% block title %}{{ t.result_heading }} | CropGuard AI{% endblock %}
 
 {% block content %}
 {% set adv = result.advisory %}
@@ -9,13 +9,20 @@
     <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4 no-print">
       <div>
         <a href="{{ url_for('detect') }}" class="btn btn-outline-agri btn-sm mb-2">
-          <i class="bi bi-arrow-left me-1"></i>Analyze Another Leaf
+          <i class="bi bi-arrow-left me-1"></i>{{ t.btn_another }}
         </a>
-        <h2 class="fw-bold text-dark mb-0">Diagnosis &amp; Advisory Report</h2>
+        <h2 class="fw-bold text-dark mb-0">{{ t.result_heading }}</h2>
       </div>
-      <button onclick="window.print()" class="btn btn-outline-secondary btn-sm">
-        <i class="bi bi-printer me-1"></i>Print / Save Advisory
-      </button>
+      <div class="d-flex flex-wrap gap-2">
+        {% if scan_id %}
+          <a href="{{ url_for('download_pdf', scan_id=scan_id) }}" class="btn btn-agri btn-sm">
+            <i class="bi bi-file-earmark-pdf me-1"></i>{{ t.btn_pdf }}
+          </a>
+        {% endif %}
+        <button onclick="window.print()" class="btn btn-outline-secondary btn-sm">
+          <i class="bi bi-printer me-1"></i>{{ t.btn_print }}
+        </button>
+      </div>
     </div>
 
     {% if result.is_uncertain %}
@@ -23,13 +30,24 @@
         <div class="d-flex align-items-start gap-3">
           <i class="bi bi-exclamation-triangle-fill fs-2 text-warning-emphasis"></i>
           <div>
-            <h5 class="fw-bold mb-1">Uncertain Prediction (Low Confidence: {{ result.confidence }}%)</h5>
+            <h5 class="fw-bold mb-1">
+              {% if result.leaf_warning %}
+                Non-Leaf or Low Foliage Detected (Confidence: {{ result.confidence }}%)
+              {% else %}
+                Uncertain Prediction (Low Confidence: {{ result.confidence }}%)
+              {% endif %}
+            </h5>
             <p class="mb-2">
-              The CNN model's top confidence is below the {{ result.confidence_threshold | int }}% reliability threshold.
-              This can happen if the image is not a leaf from a supported crop, is blurry, poorly lit, or shows an unfamiliar disease stage.
+              {% if result.leaf_warning %}
+                The image analyzer detected very little plant foliage in this photo (leaf likelihood: {{ (result.leaf_likelihood * 100) | round(0) | int }}%).
+                Please ensure the photo clearly shows a crop leaf rather than an unrelated object.
+              {% else %}
+                The CNN model's reliability score is below the {{ result.confidence_threshold | int }}% confidence threshold.
+                This can happen if the image is blurry, poorly lit, or from an unsupported plant species.
+              {% endif %}
             </p>
             <p class="mb-0 small">
-              <strong>Suggestion:</strong> Please upload a sharper, close-up photograph of a single leaf in daylight, or consult an agricultural expert before applying chemical treatments.
+              <strong>Suggestion:</strong> Please capture a sharp, close-up photograph of a single leaf in daylight, or consult an agricultural expert before applying chemical treatments.
             </p>
           </div>
         </div>
@@ -38,20 +56,38 @@
 
     <!-- Top Summary Dashboard -->
     <div class="row g-4 mb-4">
-      <div class="col-lg-5">
+      <div class="col-lg-6">
         <div class="agri-card p-4 h-100">
-          <h6 class="text-uppercase text-muted small fw-bold mb-3">
-            <i class="bi bi-image me-1"></i>Uploaded Leaf Image
-          </h6>
-          <img src="{{ image_url }}" alt="Analyzed Leaf" class="result-leaf-img mb-3" />
-          <div class="d-flex justify-content-between text-muted small">
-            <span>Original Size: {{ result.image_meta.width }} x {{ result.image_meta.height }} px</span>
-            <span>CNN Input: {{ result.image_meta.target_size }} px</span>
+          <div class="row g-3">
+            <div class="{% if gradcam_url %}col-sm-6{% else %}col-12{% endif %}">
+              <h6 class="text-uppercase text-muted small fw-bold mb-2">
+                <i class="bi bi-image me-1"></i>{{ t.uploaded_img }}
+              </h6>
+              <img src="{{ image_url }}" alt="Analyzed Leaf" class="result-leaf-img mb-2" />
+            </div>
+            {% if gradcam_url %}
+              <div class="col-sm-6">
+                <h6 class="text-uppercase text-muted small fw-bold mb-2">
+                  <i class="bi bi-fire me-1 text-danger"></i>{{ t.gradcam_img }}
+                </h6>
+                <img src="{{ gradcam_url }}" alt="Grad-CAM Disease Focus Heatmap" class="result-leaf-img mb-2" />
+              </div>
+            {% endif %}
           </div>
+          <div class="d-flex flex-wrap justify-content-between text-muted small mt-2 pt-2 border-top">
+            <span>Size: {{ result.image_meta.width }} x {{ result.image_meta.height }} px</span>
+            <span>CNN Input: {{ result.image_meta.target_size }} px</span>
+            <span>Foliage Score: {{ (result.leaf_likelihood * 100) | round(0) | int }}%</span>
+          </div>
+          {% if gradcam_url %}
+            <div class="small text-muted mt-2">
+              <i class="bi bi-info-circle me-1"></i>Warm red/yellow regions on the Grad-CAM heatmap show where the CNN focused most to make this diagnosis.
+            </div>
+          {% endif %}
         </div>
       </div>
 
-      <div class="col-lg-7">
+      <div class="col-lg-6">
         <div class="agri-card p-4 h-100 d-flex flex-column justify-content-between">
           <div>
             <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
@@ -86,14 +122,14 @@
             <!-- Confidence Progress Bar -->
             <div class="mb-4">
               <div class="d-flex justify-content-between align-items-center mb-1">
-                <span class="fw-semibold small text-dark">Prediction Confidence</span>
+                <span class="fw-semibold small text-dark">{{ t.confidence_label }}</span>
                 <span class="fw-bold {% if result.is_uncertain %}text-warning-emphasis{% else %}text-success{% endif %}">
                   {{ result.confidence }}%
                 </span>
               </div>
               <div class="progress" style="height: 12px;">
                 <div
-                  class="progress-bar {% if result.is_uncertain %}bg-warning{% elif adv.is_healthy %}bg-success{% else %}bg-success{% endif %}"
+                  class="progress-bar {% if result.is_uncertain %}bg-warning{% else %}bg-success{% endif %}"
                   role="progressbar"
                   style="width: {{ result.confidence }}%;"
                   aria-valuenow="{{ result.confidence }}"
@@ -107,7 +143,7 @@
           <!-- Top-3 Class Probabilities -->
           <div class="bg-light rounded-3 p-3 border">
             <div class="small fw-bold text-muted mb-2">
-              <i class="bi bi-bar-chart me-1"></i>Top Model Predictions
+              <i class="bi bi-bar-chart me-1"></i>{{ t.top_preds }}
             </div>
             {% for pred in result.top_predictions %}
               <div class="d-flex justify-content-between align-items-center small {% if not loop.last %}mb-1{% endif %}">
@@ -122,13 +158,13 @@
 
     <!-- Disease Information Section -->
     <h4 class="fw-bold text-success mb-3">
-      <i class="bi bi-clipboard2-data me-2"></i>Disease Information
+      <i class="bi bi-clipboard2-data me-2"></i>{{ t.sec_disease_info }}
     </h4>
     <div class="row g-4 mb-4">
       <div class="col-md-4">
         <div class="agri-card p-4 h-100">
           <h6 class="fw-bold text-dark mb-3">
-            <i class="bi bi-eye text-success me-2"></i>Visible Symptoms
+            <i class="bi bi-eye text-success me-2"></i>{{ t.sec_symptoms }}
           </h6>
           <ul class="advisory-list small text-secondary">
             {% for item in adv.symptoms %}
@@ -141,7 +177,7 @@
       <div class="col-md-4">
         <div class="agri-card p-4 h-100">
           <h6 class="fw-bold text-dark mb-3">
-            <i class="bi bi-cloud-rain text-success me-2"></i>Causes &amp; Spread
+            <i class="bi bi-cloud-rain text-success me-2"></i>{{ t.sec_causes }}
           </h6>
           <ul class="advisory-list small text-secondary">
             {% for item in adv.causes %}
@@ -154,7 +190,7 @@
       <div class="col-md-4">
         <div class="agri-card p-4 h-100">
           <h6 class="fw-bold text-dark mb-3">
-            <i class="bi bi-graph-down-arrow text-success me-2"></i>Effect on the Crop
+            <i class="bi bi-graph-down-arrow text-success me-2"></i>{{ t.sec_effect }}
           </h6>
           <p class="small text-secondary mb-0">{{ adv.effect_on_crop }}</p>
         </div>
@@ -163,13 +199,13 @@
 
     <!-- Advisory and Remedies Section -->
     <h4 class="fw-bold text-success mb-3">
-      <i class="bi bi-shield-plus me-2"></i>Advisory &amp; Recommended Solutions
+      <i class="bi bi-shield-plus me-2"></i>{{ t.sec_advisory }}
     </h4>
     <div class="row g-4">
       <div class="col-md-6">
         <div class="agri-card p-4 h-100">
           <h6 class="fw-bold text-dark mb-3">
-            <i class="bi bi-bandaid text-success me-2"></i>Treatment Methods
+            <i class="bi bi-bandaid text-success me-2"></i>{{ t.sec_treatments }}
           </h6>
           <ul class="advisory-list small text-secondary">
             {% for item in adv.treatments %}
@@ -182,7 +218,7 @@
       <div class="col-md-6">
         <div class="agri-card p-4 h-100">
           <h6 class="fw-bold text-dark mb-3">
-            <i class="bi bi-droplet-half text-success me-2"></i>Recommended Pesticides / Fungicides
+            <i class="bi bi-droplet-half text-success me-2"></i>{{ t.sec_pesticides }}
           </h6>
           <ul class="advisory-list small text-secondary mb-2">
             {% for item in adv.pesticides %}
@@ -198,7 +234,7 @@
       <div class="col-md-4">
         <div class="agri-card p-4 h-100">
           <h6 class="fw-bold text-dark mb-3">
-            <i class="bi bi-flower3 text-success me-2"></i>Natural &amp; Organic Remedies
+            <i class="bi bi-flower3 text-success me-2"></i>{{ t.sec_natural }}
           </h6>
           <ul class="advisory-list small text-secondary">
             {% for item in adv.natural_remedies %}
@@ -211,7 +247,7 @@
       <div class="col-md-4">
         <div class="agri-card p-4 h-100">
           <h6 class="fw-bold text-dark mb-3">
-            <i class="bi bi-shield-check text-success me-2"></i>Preventive Measures
+            <i class="bi bi-shield-check text-success me-2"></i>{{ t.sec_preventive }}
           </h6>
           <ul class="advisory-list small text-secondary">
             {% for item in adv.preventive_measures %}
@@ -224,7 +260,7 @@
       <div class="col-md-4">
         <div class="agri-card p-4 h-100">
           <h6 class="fw-bold text-dark mb-3">
-            <i class="bi bi-moisture text-success me-2"></i>Watering &amp; Crop Care
+            <i class="bi bi-moisture text-success me-2"></i>{{ t.sec_watering }}
           </h6>
           <ul class="advisory-list small text-secondary">
             {% for item in adv.watering_and_care %}
