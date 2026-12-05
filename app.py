@@ -2,12 +2,13 @@
 Flask Web Application for Crop Disease Detection and Advisory System (CropGuard AI).
 
 Features:
-- TensorFlow/Keras CNN disease detection (all 38 PlantVillage classes when trained)
-- OpenCV & Pillow validation + plant-foliage likelihood check + Grad-CAM heatmaps
+- Dual TensorFlow Lite (low-RAM default) & Keras CNN inference across all 38 PlantVillage classes
+- OpenCV/Pillow validation, foliage likelihood, symptomatic leaf area %, optional GrabCut
+  background removal, and Grad-CAM visual heatmaps
 - Honest uncertainty & non-leaf detection (confidence + entropy + foliage checks)
-- Farmer-friendly disease info & remedies + downloadable PDF reports
-- SQLite field scan history & automatic orphan upload cleanup
-- Multi-language UI switcher (English, Hindi, Telugu, Spanish)
+- Live Open-Meteo weather spread risk & spray-timing advisory
+- Farmer-friendly localized advisories, SQLite scan history & accuracy feedback loop
+- Unicode PDF advisory reports, PWA support, CSRF protection, and rate limiting
 """
 
 import json
@@ -32,6 +33,9 @@ from flask import (
     session,
     url_for,
 )
+from flask_limiter import Limiter
+from flask_limiter.util import get_remote_address
+from flask_wtf.csrf import CSRFProtect
 from werkzeug.utils import secure_filename
 
 from database import (
@@ -42,6 +46,7 @@ from database import (
     get_scan_stats,
     init_db,
     list_scans,
+    save_feedback,
     save_scan,
 )
 from disease_info import format_class_label, get_disease_advisory
@@ -51,7 +56,13 @@ from image_utils import (
     validate_and_preprocess_image,
 )
 from pdf_report import build_advisory_pdf
-from translations import SUPPORTED_LANGUAGES, TRANSLATIONS, get_translations
+from translations import (
+    SUPPORTED_LANGUAGES,
+    TRANSLATIONS,
+    get_translations,
+    localize_advisory,
+)
+from weather_service import fetch_weather_advisory
 
 BASE_DIR = Path(__file__).resolve().parent
 UPLOAD_FOLDER = BASE_DIR / "static" / "uploads"
@@ -62,11 +73,11 @@ TFLITE_PATH = MODEL_DIR / "crop_disease_model.tflite"
 CLASS_NAMES_PATH = MODEL_DIR / "class_names.json"
 METADATA_PATH = MODEL_DIR / "model_metadata.json"
 
-# Reliability thresholds
 CONFIDENCE_THRESHOLD = 0.60
 ENTROPY_THRESHOLD = 0.62
 LEAF_LIKELIHOOD_THRESHOLD = 0.25
 UPLOAD_RETENTION_HOURS = int(os.environ.get("UPLOAD_RETENTION_HOURS", "24"))
+INFERENCE_BACKEND = os.environ.get("INFERENCE_BACKEND", "auto").lower()
 
 app = Flask(__name__)
 app.config["SECRET_KEY"] = os.environ.get(
@@ -75,11 +86,20 @@ app.config["SECRET_KEY"] = os.environ.get(
 app.config["UPLOAD_FOLDER"] = str(UPLOAD_FOLDER)
 app.config["MAX_CONTENT_LENGTH"] = 8 * 1024 * 1024  # 8 MB upload limit
 
+csrf = CSRFProtect(app)
+limiter = Limiter(
+    get_remote_address,
+    app=app,
+    default_limits=[],
+    storage_uri="memory://",
+)
+
 UPLOAD_FOLDER.mkdir(parents=True, exist_ok=True)
 SAMPLES_FOLDER.mkdir(parents=True, exist_ok=True)
 init_db()
 
-_cached_model: Optional[tf.keras.Model] = None
+_cached_keras_model: Optional[tf.keras.Model] = None
+_cached_tflite_interpreter: Optional[tf.lite.Interpreter] = None
 _cached_classes: Optional[List[str]] = None
 _cached_metadata: Optional[Dict[str, Any]] = None
 
@@ -92,12 +112,15 @@ def handle_language_param():
         session["lang"] = req_lang
 
 
+def _active_lang() -> str:
+    lang = session.get("lang", "en")
+    return lang if lang in TRANSLATIONS else "en"
+
+
 @app.context_processor
 def inject_i18n():
     """Inject active language code and translation strings into all Jinja templates."""
-    lang = session.get("lang", "en")
-    if lang not in TRANSLATIONS:
-        lang = "en"
+    lang = _active_lang()
     return {
         "lang": lang,
         "t": get_translations(lang),
@@ -105,17 +128,12 @@ def inject_i18n():
     }
 
 
-def load_model_artifacts() -> Tuple[Optional[tf.keras.Model], List[str], Dict[str, Any]]:
-    """Load the saved CNN model, class labels, and metadata lazily."""
-    global _cached_model, _cached_classes, _cached_metadata
-
-    if _cached_model is not None and _cached_classes is not None and _cached_metadata is not None:
-        return _cached_model, _cached_classes, _cached_metadata
-
-    if not MODEL_PATH.exists() or not CLASS_NAMES_PATH.exists():
-        return None, [], {}
-
-    _cached_model = tf.keras.models.load_model(str(MODEL_PATH))
+def _load_classes_and_meta() -> Tuple[List[str], Dict[str, Any]]:
+    global _cached_classes, _cached_metadata
+    if _cached_classes is not None and _cached_metadata is not None:
+        return _cached_classes, _cached_metadata
+    if not CLASS_NAMES_PATH.exists():
+        return [], {}
     _cached_classes = json.loads(CLASS_NAMES_PATH.read_text(encoding="utf-8"))
     if METADATA_PATH.exists():
         _cached_metadata = json.loads(METADATA_PATH.read_text(encoding="utf-8"))
@@ -125,13 +143,38 @@ def load_model_artifacts() -> Tuple[Optional[tf.keras.Model], List[str], Dict[st
             "preprocess_mode": "mobilenet_v2",
             "num_classes": len(_cached_classes),
         }
-    return _cached_model, _cached_classes, _cached_metadata
+    return _cached_classes, _cached_metadata
+
+
+def load_keras_model() -> Optional[tf.keras.Model]:
+    """Lazily load Keras .h5 model (used for Keras inference and Grad-CAM heatmaps)."""
+    global _cached_keras_model
+    if _cached_keras_model is not None:
+        return _cached_keras_model
+    if not MODEL_PATH.exists():
+        return None
+    _cached_keras_model = tf.keras.models.load_model(str(MODEL_PATH))
+    return _cached_keras_model
+
+
+def load_tflite_interpreter() -> Optional[tf.lite.Interpreter]:
+    """Lazily load quantized TensorFlow Lite interpreter for lightweight inference."""
+    global _cached_tflite_interpreter
+    if _cached_tflite_interpreter is not None:
+        return _cached_tflite_interpreter
+    if not TFLITE_PATH.exists():
+        return None
+    interpreter = tf.lite.Interpreter(model_path=str(TFLITE_PATH))
+    interpreter.allocate_tensors()
+    _cached_tflite_interpreter = interpreter
+    return _cached_tflite_interpreter
 
 
 def invalidate_model_cache() -> None:
     """Clear cached model artifacts (useful in tests or after retraining)."""
-    global _cached_model, _cached_classes, _cached_metadata
-    _cached_model = None
+    global _cached_keras_model, _cached_tflite_interpreter, _cached_classes, _cached_metadata
+    _cached_keras_model = None
+    _cached_tflite_interpreter = None
     _cached_classes = None
     _cached_metadata = None
 
@@ -142,7 +185,7 @@ def get_model_summary_info() -> Dict[str, Any]:
         meta = json.loads(METADATA_PATH.read_text(encoding="utf-8"))
         classes = json.loads(CLASS_NAMES_PATH.read_text(encoding="utf-8"))
         return {
-            "model_ready": MODEL_PATH.exists(),
+            "model_ready": MODEL_PATH.exists() or TFLITE_PATH.exists(),
             "tflite_ready": TFLITE_PATH.exists(),
             "num_classes": len(classes),
             "classes": [format_class_label(c) for c in classes],
@@ -205,15 +248,41 @@ def _normalized_entropy(probs: np.ndarray) -> float:
     return entropy / math.log(n)
 
 
-def run_disease_prediction(
-    image_path: Path, gradcam_path: Optional[Path] = None
-) -> Dict[str, Any]:
-    """Validate, preprocess, classify an image with the CNN, and generate Grad-CAM."""
-    model, class_names, metadata = load_model_artifacts()
-    if model is None or not class_names:
+def _predict_probabilities(batch_array: np.ndarray) -> Tuple[np.ndarray, str]:
+    """Run inference using TFLite (default when available) or Keras .h5."""
+    use_tflite = INFERENCE_BACKEND in ("auto", "tflite") and TFLITE_PATH.exists()
+    if use_tflite:
+        interpreter = load_tflite_interpreter()
+        if interpreter is not None:
+            input_details = interpreter.get_input_details()[0]
+            output_details = interpreter.get_output_details()[0]
+            interpreter.set_tensor(input_details["index"], batch_array.astype(np.float32))
+            interpreter.invoke()
+            probs = interpreter.get_tensor(output_details["index"])[0]
+            return probs, "tflite"
+
+    keras_model = load_keras_model()
+    if keras_model is None:
         raise RuntimeError(
-            "Trained CNN model not found. Please run 'python download_dataset.py' "
-            "and 'python train_model.py' first to generate model/crop_disease_model.h5."
+            "Trained CNN model not found. Please run 'python download_dataset.py --all-classes' "
+            "and 'python train_model.py' first."
+        )
+    probs = keras_model.predict(batch_array, verbose=0)[0]
+    return probs, "keras"
+
+
+def run_disease_prediction(
+    image_path: Path,
+    gradcam_path: Optional[Path] = None,
+    remove_background: bool = False,
+    lang: str = "en",
+) -> Dict[str, Any]:
+    """Validate, preprocess, classify an image, estimate severity %, and generate Grad-CAM."""
+    class_names, metadata = _load_classes_and_meta()
+    if not class_names or (not MODEL_PATH.exists() and not TFLITE_PATH.exists()):
+        raise RuntimeError(
+            "Trained CNN model not found. Please run 'python download_dataset.py --all-classes' "
+            "and 'python train_model.py' first."
         )
 
     img_dim = int(metadata.get("img_size", 160))
@@ -223,9 +292,10 @@ def run_disease_prediction(
         image_path=image_path,
         img_size=(img_dim, img_dim),
         preprocess_mode=preprocess_mode,
+        remove_background=remove_background,
     )
 
-    probabilities = model.predict(batch_array, verbose=0)[0]
+    probabilities, backend_used = _predict_probabilities(batch_array)
     sorted_indices = np.argsort(probabilities)[::-1]
 
     top_idx = int(sorted_indices[0])
@@ -255,16 +325,18 @@ def run_disease_prediction(
 
     gradcam_generated = False
     if gradcam_path is not None:
-        generated = generate_gradcam_overlay(
-            model=model,
-            batch_array=batch_array,
-            original_image_path=image_path,
-            output_path=gradcam_path,
-            class_index=top_idx,
-        )
-        gradcam_generated = generated is not None
+        keras_model = load_keras_model()
+        if keras_model is not None:
+            generated = generate_gradcam_overlay(
+                model=keras_model,
+                batch_array=batch_array,
+                original_image_path=image_path,
+                output_path=gradcam_path,
+                class_index=top_idx,
+            )
+            gradcam_generated = generated is not None
 
-    advisory = get_disease_advisory(top_class)
+    advisory = localize_advisory(get_disease_advisory(top_class), lang)
 
     return {
         "raw_label": top_class,
@@ -275,6 +347,7 @@ def run_disease_prediction(
         "leaf_warning": leaf_warning,
         "is_uncertain": is_uncertain,
         "gradcam_generated": gradcam_generated,
+        "inference_backend": backend_used,
         "top_predictions": top_predictions,
         "image_meta": image_meta,
         "advisory": advisory,
@@ -309,22 +382,29 @@ def detect():
 @app.route("/diseases")
 def diseases():
     """Render the supported crops and disease advisory reference library."""
+    lang = _active_lang()
     model_info = get_model_summary_info()
     raw_classes = model_info["raw_classes"]
     entries = []
     for raw_label in raw_classes:
-        info = get_disease_advisory(raw_label)
+        info = localize_advisory(get_disease_advisory(raw_label), lang)
         entries.append({"raw_label": raw_label, **info})
     return render_template("diseases.html", entries=entries, model_info=model_info)
 
 
 @app.route("/predict", methods=["POST"])
+@limiter.limit("30 per minute")
 def predict():
-    """Handle leaf image upload/camera/sample, run CNN + Grad-CAM, log to SQLite, and render dashboard."""
+    """Handle leaf image upload/camera/sample, run CNN + Grad-CAM + Weather, log to SQLite."""
     cleanup_old_uploads()
+    lang = _active_lang()
 
     uploaded_file = request.files.get("leaf_image")
     sample_filename = (request.form.get("sample_filename") or "").strip()
+    remove_bg = request.form.get("remove_background") == "on"
+    city_name = (request.form.get("weather_city") or "").strip()
+    lat_raw = (request.form.get("weather_lat") or "").strip()
+    lon_raw = (request.form.get("weather_lon") or "").strip()
 
     saved_path: Optional[Path] = None
     saved_filename = ""
@@ -364,7 +444,12 @@ def predict():
     gradcam_path = UPLOAD_FOLDER / gradcam_filename
 
     try:
-        result = run_disease_prediction(saved_path, gradcam_path=gradcam_path)
+        result = run_disease_prediction(
+            saved_path,
+            gradcam_path=gradcam_path,
+            remove_background=remove_bg,
+            lang=lang,
+        )
     except ValueError as val_err:
         saved_path.unlink(missing_ok=True)
         gradcam_path.unlink(missing_ok=True)
@@ -385,6 +470,22 @@ def predict():
 
     actual_gradcam = gradcam_filename if result["gradcam_generated"] else ""
     adv = result["advisory"]
+
+    # Optional Open-Meteo weather spray risk check
+    weather_info = None
+    if city_name or (lat_raw and lon_raw):
+        try:
+            lat_val = float(lat_raw) if lat_raw else None
+            lon_val = float(lon_raw) if lon_raw else None
+        except ValueError:
+            lat_val, lon_val = None, None
+        weather_info = fetch_weather_advisory(
+            city_name=city_name,
+            lat=lat_val,
+            lon=lon_val,
+            is_healthy=adv["is_healthy"],
+            disease_name=result["raw_label"],
+        )
 
     scan_id = save_scan(
         {
@@ -410,12 +511,19 @@ def predict():
         if actual_gradcam
         else None
     )
+    classes, _ = _load_classes_and_meta()
+    class_choices = [
+        {"raw": c, "label": format_class_label(c)} for c in classes
+    ]
 
     return render_template(
         "result.html",
         image_url=image_url,
         gradcam_url=gradcam_url,
         scan_id=scan_id,
+        scan_feedback=None,
+        weather_info=weather_info,
+        class_choices=class_choices,
         result=result,
     )
 
@@ -436,7 +544,8 @@ def view_scan(scan_id: int):
         flash("Scan record not found.", "warning")
         return redirect(url_for("history"))
 
-    advisory = get_disease_advisory(scan["raw_label"])
+    lang = _active_lang()
+    advisory = localize_advisory(get_disease_advisory(scan["raw_label"]), lang)
     result = {
         "raw_label": scan["raw_label"],
         "confidence": scan["confidence"],
@@ -444,6 +553,7 @@ def view_scan(scan_id: int):
         "leaf_likelihood": scan["leaf_likelihood"],
         "leaf_warning": scan["leaf_likelihood"] < LEAF_LIKELIHOOD_THRESHOLD,
         "is_uncertain": scan["is_uncertain"],
+        "inference_backend": "saved",
         "top_predictions": scan["top_predictions"],
         "image_meta": scan["image_meta"],
         "advisory": advisory,
@@ -454,13 +564,39 @@ def view_scan(scan_id: int):
         if scan.get("gradcam_filename")
         else None
     )
+    classes, _ = _load_classes_and_meta()
+    class_choices = [{"raw": c, "label": format_class_label(c)} for c in classes]
+
     return render_template(
         "result.html",
         image_url=image_url,
         gradcam_url=gradcam_url,
         scan_id=scan_id,
+        scan_feedback={
+            "accurate": scan.get("feedback_accurate"),
+            "corrected_label": scan.get("corrected_label"),
+        },
+        weather_info=None,
+        class_choices=class_choices,
         result=result,
     )
+
+
+@app.route("/history/<int:scan_id>/feedback", methods=["POST"])
+def submit_feedback(scan_id: int):
+    """Record whether the farmer confirmed or corrected a scan diagnosis."""
+    is_accurate = request.form.get("is_accurate") == "1"
+    corrected_label = (request.form.get("corrected_label") or "").strip()
+    updated = save_feedback(
+        scan_id=scan_id,
+        is_accurate=is_accurate,
+        corrected_label="" if is_accurate else corrected_label,
+    )
+    if updated:
+        flash("Thank you! Your feedback has been saved to improve future training.", "success")
+    else:
+        flash("Scan record not found.", "warning")
+    return redirect(url_for("view_scan", scan_id=scan_id))
 
 
 @app.route("/history/<int:scan_id>/delete", methods=["POST"])
@@ -489,12 +625,13 @@ def clear_all_history():
 
 @app.route("/report/<int:scan_id>/pdf")
 def download_pdf(scan_id: int):
-    """Generate and download a formatted PDF advisory report for a scan."""
+    """Generate and download a formatted Unicode PDF advisory report for a scan."""
     scan = get_scan(scan_id)
     if not scan:
         flash("Scan record not found for PDF generation.", "warning")
         return redirect(url_for("history"))
 
+    lang = _active_lang()
     advisory = get_disease_advisory(scan["raw_label"])
     leaf_path = UPLOAD_FOLDER / scan["image_filename"] if scan.get("image_filename") else None
     gradcam_path = (
@@ -508,6 +645,7 @@ def download_pdf(scan_id: int):
         advisory=advisory,
         leaf_image_path=leaf_path,
         gradcam_image_path=gradcam_path,
+        lang=lang,
     )
     return Response(
         pdf_bytes,
@@ -519,6 +657,8 @@ def download_pdf(scan_id: int):
 
 
 @app.route("/api/predict", methods=["POST"])
+@csrf.exempt
+@limiter.limit("30 per minute")
 def api_predict():
     """JSON prediction endpoint for programmatic testing and integration."""
     cleanup_old_uploads()
@@ -534,6 +674,7 @@ def api_predict():
             400,
         )
 
+    remove_bg = request.form.get("remove_background") in ("1", "true", "on")
     unique_name = f"api_{uuid.uuid4().hex[:12]}_{original_name}"
     saved_path = UPLOAD_FOLDER / unique_name
     uploaded_file.save(str(saved_path))
@@ -542,7 +683,12 @@ def api_predict():
     gradcam_path = UPLOAD_FOLDER / gradcam_name
 
     try:
-        result = run_disease_prediction(saved_path, gradcam_path=gradcam_path)
+        result = run_disease_prediction(
+            saved_path,
+            gradcam_path=gradcam_path,
+            remove_background=remove_bg,
+            lang=_active_lang(),
+        )
     except ValueError as val_err:
         saved_path.unlink(missing_ok=True)
         gradcam_path.unlink(missing_ok=True)
@@ -567,6 +713,15 @@ def api_predict():
 def file_too_large(_error):
     """Handle oversized image uploads gracefully."""
     flash("The selected file exceeds the 8 MB limit. Please upload a smaller image.", "danger")
+    return redirect(url_for("detect"))
+
+
+@app.errorhandler(429)
+def rate_limit_exceeded(_error):
+    """Handle rate-limited requests cleanly for both UI and API."""
+    if request.path.startswith("/api/"):
+        return jsonify({"error": "Rate limit exceeded. Please wait a minute before retrying."}), 429
+    flash("Too many requests in a short time. Please wait a minute and try again.", "warning")
     return redirect(url_for("detect"))
 
 

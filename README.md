@@ -1,133 +1,80 @@
 # Crop Disease Detection and Advisory System (CropGuard AI)
 
-An AI-powered full-stack web application that detects plant leaf diseases across **all 38 PlantVillage crop/disease classes** using a TensorFlow/Keras Convolutional Neural Network (CNN) and provides farmer-friendly disease details, Grad-CAM visual heatmaps, treatment methods, pesticide recommendations, organic remedies, downloadable PDF reports, and scan history.
+An AI-powered full-stack web application and installable PWA that detects plant leaf diseases across **all 38 PlantVillage crop/disease classes** using TensorFlow Lite / Keras CNNs and provides Grad-CAM heatmaps, symptomatic leaf area %, weather-aware spray alerts, farmer feedback logging, localized advisories, and Unicode PDF reports.
 
-## Features
+## Key Features
 
-- **Agricultural Home Page (`/`)**: Green-and-white Bootstrap 5 interface with project overview, live CNN & TFLite model status, supported crop classes, and a **Detect Disease** action button.
-- **Upload & Mobile Camera Capture (`/detect`)**: Drag-and-drop or browse JPG, JPEG, and PNG leaf photos, capture directly via smartphone rear camera (`capture="environment"`), preview instantly before prediction, or test with 10 held-out PlantVillage sample images.
-- **CNN + Grad-CAM Explainability (`/predict` & `/api/predict`)**: Validates and resizes images with Pillow and OpenCV, checks plant-foliage likelihood, runs TensorFlow/Keras CNN classification, and generates a **Grad-CAM heatmap overlay** highlighting the leaf regions that drove the diagnosis.
-- **Honest Uncertainty & Non-Leaf Detection**: Rejects blank/corrupted/unsupported files cleanly, and flags predictions when confidence is below `60%`, normalized entropy is high, or foliage likelihood is low.
-- **Diagnosis & Advisory Dashboard**: Displays the uploaded leaf, Grad-CAM heatmap, detected crop & disease, confidence meter, top-3 predictions, symptoms, causes, crop impact, treatment methods, recommended pesticides/fungicides, natural remedies, preventive measures, and watering/crop-care tips.
-- **Field Scan History & PDF Export (`/history`, `/report/<id>/pdf`)**: Stores scans in a local SQLite database (`instance/cropguard.db`), displays crop-health summary counts, supports viewing/deleting past scans, and exports formatted **ReportLab PDF advisory reports** with leaf and Grad-CAM images.
-- **Multi-Language Support (i18n)**: Built-in navbar language switcher supporting **English (`en`)**, **Hindi (`hi` / हिन्दी)**, **Telugu (`te` / తెలుగు)**, and **Spanish (`es` / Español)**.
-- **Crop Disease Guide (`/diseases`)**: Searchable reference catalog of all 38 supported crop/disease classes.
-- **Production Deployment Ready**: Includes automatic orphaned-upload cleanup, a quantized **TensorFlow Lite (`.tflite`)** model export (`2.68 MB`), cross-platform **Waitress WSGI** entrypoint (`wsgi.py`), and `Dockerfile`.
-
-## Tech Stack
-
-- **Frontend**: HTML5, CSS3, JavaScript, Bootstrap 5, Bootstrap Icons
-- **Backend**: Python, Flask, Werkzeug, Waitress (WSGI), SQLite, ReportLab (PDF)
-- **Machine Learning**: TensorFlow / Keras (MobileNetV2 transfer-learning CNN & optional custom CNN) + TensorFlow Lite
-- **Image Processing**: OpenCV (`opencv-python-headless`), Pillow, NumPy
-- **Dataset**: [PlantVillage Dataset](https://github.com/spMohanty/PlantVillage-Dataset) (all 38 classes)
+- **Agricultural Home Page (`/`)**: Clean green-and-white Bootstrap 5 UI with live CNN/TFLite status, supported classes, and a **Detect Disease** CTA.
+- **Upload, Camera Capture & Outdoor Context (`/detect`)**: Drag-and-drop JPG/JPEG/PNG uploads, mobile rear camera capture (`capture="environment"`), instant pre-prediction preview, optional **GrabCut outdoor background removal**, optional **city/GPS weather spray alerts**, and 10 held-out PlantVillage sample images.
+- **Dual TFLite + Grad-CAM Inference (`/predict` & `/api/predict`)**: Uses quantized **TensorFlow Lite** (`2.68 MB`) by default (`INFERENCE_BACKEND=auto`) for low-RAM inference, plus lazy **Keras** loading for **Grad-CAM focus heatmaps** and OpenCV **symptomatic leaf area %** severity estimation.
+- **Honest Non-Leaf & Uncertainty Handling**: Rejects blank/corrupted/unsupported files cleanly and flags uncertain or non-leaf photos using softmax confidence (`< 60%`), normalized Shannon entropy (`> 0.62`), and HSV foliage likelihood (`< 25%`).
+- **Live Weather & Spray Timing Alerts**: Optional Open-Meteo integration warns farmers about high fungal spread humidity or upcoming rain that could wash away foliar sprays.
+- **Localized Advisories & Unicode PDF Reports (`/report/<id>/pdf`)**: Language switcher (`en`, `hi`, `te`, `es`) translates UI labels, crop names, severity badges, action notes, and **Unicode PDF reports** (with `Nirmala.ttc` / `NotoSans` / `DejaVuSans` font support).
+- **Field Scan History & Feedback Loop (`/history`, `/history/<id>/feedback`)**: SQLite log (`instance/cropguard.db`) tracking scans, crop-health summary stats, and farmer accuracy confirmations/corrections.
+- **PWA, Security & CI/CD**: Installable Progressive Web App (`manifest.json` + `sw.js`), `Flask-WTF` CSRF protection, `Flask-Limiter` rate limiting, Waitress WSGI (`wsgi.py`), `Dockerfile`, and GitHub Actions CI (`.github/workflows/ci.yml`).
 
 ## Project Structure
 
 ```text
 Crop-Disease-Detection-and-Advisory-System/
-├── app.py                  # Flask backend, Grad-CAM, i18n, history, PDF & API routes
-├── wsgi.py                 # Production Waitress WSGI server entry point
-├── Dockerfile              # Containerized deployment configuration
-├── train_model.py          # TensorFlow/Keras CNN training, evaluation & TFLite export
-├── download_dataset.py     # PlantVillage dataset downloader & sample test splitter
-├── image_utils.py          # Pillow/OpenCV validation, foliage check & Grad-CAM generator
-├── disease_info.py         # Agronomic disease database across all 38 PlantVillage classes
-├── database.py             # SQLite scan history & stats persistence
-├── pdf_report.py           # ReportLab PDF advisory report generator
-├── translations.py         # Multi-language UI dictionary (en, hi, te, es)
-├── requirements.txt        # Python dependencies
-├── README.md               # Project documentation
-├── dataset/                # Local training dataset folder (downloaded via script)
-├── model/                  # Saved CNN model, TFLite export, class labels & metrics
+├── app.py                     # Flask backend, TFLite/Keras inference, CSRF, rate limiter
+├── wsgi.py                    # Production Waitress WSGI server
+├── Dockerfile                 # Containerized deployment
+├── .github/workflows/ci.yml   # Automated pytest CI pipeline
+├── train_model.py             # CNN training, --resume fine-tuning, TFLite & confusion matrix
+├── download_dataset.py        # PlantVillage dataset downloader & sample test splitter
+├── image_utils.py             # Validation, GrabCut BG removal, severity %, Grad-CAM
+├── weather_service.py         # Open-Meteo geocoding & spray-timing advisory
+├── disease_info.py            # Agronomic database across all 38 PlantVillage classes
+├── database.py                # SQLite scan history & farmer feedback storage
+├── pdf_report.py              # Unicode ReportLab PDF advisory generator
+├── translations.py            # Multi-language UI & advisory localizer (en, hi, te, es)
+├── requirements.txt
+├── model/
 │   ├── crop_disease_model.h5
 │   ├── crop_disease_model.tflite
 │   ├── class_names.json
 │   ├── model_metadata.json
-│   └── training_history.png
+│   ├── training_history.png
+│   └── confusion_matrix.png
 ├── static/
-│   ├── css/style.css       # Custom agricultural theme styles
-│   ├── js/main.js          # Drag-and-drop preview, camera capture & search filter
-│   ├── samples/            # 10 held-out PlantVillage sample images for quick testing
-│   └── uploads/            # Runtime folder for uploaded leaf images & Grad-CAM overlays
-├── templates/              # Jinja2 HTML templates (base, index, detect, result, history, diseases, 404)
+│   ├── manifest.json / sw.js  # PWA support
+│   ├── icons/                 # App icons (192x192, 512x512)
+│   ├── css/style.css
+│   ├── js/main.js
+│   ├── samples/               # 10 held-out PlantVillage sample test images
+│   └── uploads/
+├── templates/                 # base, index, detect, result, history, diseases, 404
 └── tests/
-    └── test_app.py         # Automated pytest suite
+    └── test_app.py            # Automated pytest suite
 ```
 
 ## Model Performance (Measured on Validation Split)
 
-Trained on **8,291** PlantVillage leaf images across **all 38 crop/disease classes** (6,633 training / 1,658 validation, `160x160` RGB) using `mobilenetv2` CNN (`train_model.py --epochs 7 --img-size 160 --batch-size 12 --arch mobilenetv2`):
+Evaluated on **1,658** held-out validation images across **all 38 PlantVillage classes** (`8,291` total images, `160x160` RGB, `mobilenetv2` CNN fine-tuned with `--resume`):
 
-- **Validation Accuracy**: `86.73%`
-- **Validation Loss**: `0.4575`
-- **Macro F1-Score**: `86.94%`
-- **Weighted F1-Score**: `86.67%`
+- **Validation Accuracy**: `93.55%`
+- **Validation Loss**: `0.2039`
+- **Macro F1-Score**: `93.36%`
+- **Weighted F1-Score**: `93.46%`
 - **Keras `.h5` Size**: `17.98 MB`
 - **Quantized `.tflite` Size**: `2.68 MB`
 
-## Installation & Running Locally in VS Code
+## Running Locally in VS Code
 
-### 1. Clone the Repository
-
-```bash
-git clone https://github.com/arifuddin1854-svg/Crop-Disease-Detection-and-Advisory-System.git
-cd Crop-Disease-Detection-and-Advisory-System
-```
-
-### 2. Create & Activate a Virtual Environment
-
-**Windows (PowerShell):**
-```powershell
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
-```
-
-**macOS / Linux:**
-```bash
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
-```
-
-> **VS Code Tip:** Press `Ctrl+Shift+P` → **Python: Select Interpreter** → select `.venv`.
-
-### 3. Run the Web Application (Development or Production)
-
-Pre-trained Keras + TFLite models (`model/`) and 10 unseen sample images (`static/samples/`) are included:
-
-```bash
-# Development mode (auto-reload)
-python app.py
-
-# Production mode (Waitress WSGI)
-python wsgi.py
-```
-
-Open **http://127.0.0.1:5000** in your browser.
-
-### 4. (Optional) Docker Deployment
-
-```bash
-docker build -t cropguard-ai .
-docker run -p 5000:5000 -e FLASK_SECRET_KEY=your-secret-key cropguard-ai
-```
-
-### 5. (Optional) Download the Dataset & Retrain
-
-```bash
-# Download all 38 PlantVillage classes
-python download_dataset.py --all-classes --max-per-class 220
-
-# Train CNN and export both .h5 and quantized .tflite models
-python train_model.py --epochs 10 --img-size 160 --batch-size 12 --arch mobilenetv2
-```
-
-### 6. Run Automated Tests
-
-```bash
-python -m pytest -v
-```
+1. Create and activate virtual environment:
+   ```powershell
+   python -m venv .venv
+   .\.venv\Scripts\Activate.ps1
+   python -m pip install -r requirements.txt
+   ```
+2. Run development or production server:
+   ```bash
+   python app.py      # Development server
+   python wsgi.py     # Production Waitress WSGI server
+   ```
+3. Open **http://127.0.0.1:5000** in your browser.
+4. Run automated tests:
+   ```bash
+   python -m pytest -v
+   ```

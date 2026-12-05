@@ -7,7 +7,7 @@
   <div class="text-center p-4 bg-white rounded-4 shadow border">
     <div class="spinner-border text-success mb-3" style="width: 3rem; height: 3rem;" role="status"></div>
     <h5 class="fw-bold text-success mb-1">Analyzing Leaf Image...</h5>
-    <p class="text-muted small mb-0">Running OpenCV preprocessing, CNN classification &amp; Grad-CAM heatmap</p>
+    <p class="text-muted small mb-0">Running OpenCV preprocessing, CNN/TFLite classification &amp; Grad-CAM heatmap</p>
   </div>
 </div>
 
@@ -48,6 +48,7 @@
                 method="POST"
                 enctype="multipart/form-data"
               >
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
                 <input
                   type="file"
                   id="leafImageInput"
@@ -68,6 +69,8 @@
                   name="sample_filename"
                   value=""
                 />
+                <input type="hidden" id="weatherLatInput" name="weather_lat" value="" />
+                <input type="hidden" id="weatherLonInput" name="weather_lon" value="" />
 
                 <div id="uploadDropzone" class="upload-dropzone mb-3">
                   <i class="bi bi-cloud-arrow-up-fill text-success display-5 d-block mb-2"></i>
@@ -106,6 +109,47 @@
                   <img id="imagePreview" src="" alt="Leaf Preview" class="preview-img" />
                 </div>
 
+                <!-- Optional Field Context (Outdoor BG Removal & Weather Spray Alert) -->
+                <div class="bg-light border rounded-3 p-3 mb-3">
+                  <div class="form-check form-switch mb-2">
+                    <input
+                      class="form-check-input"
+                      type="checkbox"
+                      id="removeBackgroundCheck"
+                      name="remove_background"
+                    />
+                    <label class="form-check-label small fw-semibold" for="removeBackgroundCheck">
+                      Remove busy outdoor background (GrabCut leaf isolation)
+                    </label>
+                  </div>
+                  <div class="row g-2 align-items-center">
+                    <div class="col-sm-8">
+                      <div class="input-group input-group-sm">
+                        <span class="input-group-text bg-white">
+                          <i class="bi bi-cloud-sun text-success"></i>
+                        </span>
+                        <input
+                          type="text"
+                          class="form-control"
+                          id="weatherCityInput"
+                          name="weather_city"
+                          placeholder="City/Town for weather spray alert (optional)"
+                        />
+                      </div>
+                    </div>
+                    <div class="col-sm-4 d-grid">
+                      <button
+                        type="button"
+                        id="useGpsBtn"
+                        class="btn btn-sm btn-outline-secondary"
+                      >
+                        <i class="bi bi-geo-alt me-1"></i>Use GPS
+                      </button>
+                    </div>
+                  </div>
+                  <div id="gpsStatusText" class="text-muted mt-1" style="font-size: 0.75rem;"></div>
+                </div>
+
                 <div class="d-grid">
                   <button
                     type="submit"
@@ -129,7 +173,7 @@
               <ul class="small text-secondary advisory-list">
                 <li>Focus closely on <strong>one leaf</strong> showing symptoms.</li>
                 <li>Use natural daylight and avoid harsh shadows.</li>
-                <li>Keep the camera steady so spots and edges are sharp.</li>
+                <li>Enable <strong>Remove busy outdoor background</strong> if soil/hands fill the frame.</li>
                 <li>Non-leaf images or predictions below <strong>60%</strong> trigger an uncertainty alert.</li>
               </ul>
             </div>

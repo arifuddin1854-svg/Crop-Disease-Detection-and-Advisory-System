@@ -143,6 +143,40 @@ def export_tflite_model(model: tf.keras.Model, tflite_path: Path) -> float:
     return round(len(tflite_bytes) / (1024 * 1024), 2)
 
 
+def save_confusion_matrix(
+    y_true: List[int],
+    y_pred: List[int],
+    class_names: List[str],
+    output_path: Path,
+) -> None:
+    """Compute normalized confusion matrix in pure NumPy and save plot."""
+    n = len(class_names)
+    cm = np.zeros((n, n), dtype=np.int64)
+    for t_idx, p_idx in zip(y_true, y_pred):
+        cm[int(t_idx), int(p_idx)] += 1
+
+    row_sums = cm.sum(axis=1, keepdims=True)
+    cm_norm = np.divide(cm, np.maximum(row_sums, 1), dtype=np.float32)
+
+    fig_size = max(8, min(18, int(n * 0.42)))
+    fig, ax = plt.subplots(figsize=(fig_size, fig_size))
+    im = ax.imshow(cm_norm, interpolation="nearest", cmap="Greens")
+    fig.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
+
+    short_labels = [c.replace("___", " | ").replace("_", " ")[:28] for c in class_names]
+    ax.set_xticks(np.arange(n))
+    ax.set_yticks(np.arange(n))
+    ax.set_xticklabels(short_labels, rotation=90, fontsize=7)
+    ax.set_yticklabels(short_labels, fontsize=7)
+    ax.set_xlabel("Predicted Class")
+    ax.set_ylabel("True Class")
+    ax.set_title("Validation Confusion Matrix (Normalized)")
+
+    plt.tight_layout()
+    plt.savefig(output_path, dpi=150)
+    plt.close(fig)
+
+
 def save_training_plot(history: tf.keras.callbacks.History, output_path: Path) -> None:
     """Save accuracy and loss curves to disk."""
     acc = history.history.get("accuracy", [])
@@ -275,7 +309,16 @@ def train(args: argparse.Namespace) -> None:
     )
     print(f"Detected {len(class_names)} classes.")
 
-    if args.arch == "mobilenetv2":
+    model_path = model_dir / "crop_disease_model.h5"
+    if args.resume and model_path.exists():
+        print(f"Resuming fine-tuning from existing model: {model_path.resolve()}")
+        model = tf.keras.models.load_model(str(model_path))
+        model.compile(
+            optimizer=tf.keras.optimizers.Adam(learning_rate=1e-4),
+            loss="sparse_categorical_crossentropy",
+            metrics=["accuracy"],
+        )
+    elif args.arch == "mobilenetv2":
         print("Building MobileNetV2-based CNN architecture...")
         model = build_mobilenet_cnn(img_size=img_size, num_classes=len(class_names))
     else:
@@ -284,7 +327,6 @@ def train(args: argparse.Namespace) -> None:
 
     model.summary()
 
-    model_path = model_dir / "crop_disease_model.h5"
     callbacks = [
         ModelCheckpoint(
             filepath=str(model_path),
@@ -340,6 +382,9 @@ def train(args: argparse.Namespace) -> None:
     plot_path = model_dir / "training_history.png"
     save_training_plot(history, plot_path)
 
+    cm_path = model_dir / "confusion_matrix.png"
+    save_confusion_matrix(y_true, y_pred, class_names, cm_path)
+
     best_epoch_idx = int(np.argmax(history.history["val_accuracy"]))
     metadata = {
         "architecture": args.arch,
@@ -368,6 +413,7 @@ def train(args: argparse.Namespace) -> None:
     print(f"Class names saved to:  {class_names_path.resolve()}")
     print(f"Metadata saved to:     {metadata_path.resolve()}")
     print(f"Training plot saved:   {plot_path.resolve()}")
+    print(f"Confusion matrix:      {cm_path.resolve()}")
     print(f"Validation Accuracy:   {val_accuracy * 100:.2f}%")
     print(f"Validation Loss:       {val_loss:.4f}")
     print(f"Macro F1-Score:        {metadata['macro_f1'] * 100:.2f}%")
@@ -419,6 +465,11 @@ def parse_args() -> argparse.Namespace:
         type=int,
         default=42,
         help="Random seed (default: 42)",
+    )
+    parser.add_argument(
+        "--resume",
+        action="store_true",
+        help="Resume and fine-tune from existing model/crop_disease_model.h5 at lower learning rate.",
     )
     return parser.parse_args()
 

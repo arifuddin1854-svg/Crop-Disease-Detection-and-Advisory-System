@@ -1,0 +1,24 @@
+{
+  "name": "CropGuard AI — Crop Disease Detection & Advisory",
+  "short_name": "CropGuard AI",
+  "description": "AI-powered plant leaf disease detection, Grad-CAM heatmaps, weather spray alerts, and farmer advisories.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#fafcf9",
+  "theme_color": "#15803d",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "/static/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/static/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

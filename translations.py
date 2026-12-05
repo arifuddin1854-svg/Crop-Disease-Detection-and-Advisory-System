@@ -1,11 +1,12 @@
 """
-Multi-language UI translation dictionary (i18n) for CropGuard AI.
+Multi-language UI and localized farmer advisory helper (i18n) for CropGuard AI.
 
 Supports English (en), Hindi (hi), Telugu (te), and Spanish (es) across
-navigation, home, upload/camera capture, diagnosis dashboard, history, and guide.
+UI labels, crop names, severity badges, PDF reports, and action summaries.
 """
 
-from typing import Dict
+from copy import deepcopy
+from typing import Any, Dict
 
 SUPPORTED_LANGUAGES = [
     {"code": "en", "name": "English"},
@@ -25,8 +26,8 @@ TRANSLATIONS: Dict[str, Dict[str, str]] = {
         "hero_desc": (
             "Protect your harvest early. Upload or capture a clear photograph of a crop leaf "
             "to identify plant diseases with our Convolutional Neural Network (CNN) and receive "
-            "clear symptoms, Grad-CAM visual heatmaps, safe treatment options, organic remedies, "
-            "and preventive crop-care advice."
+            "clear symptoms, Grad-CAM visual heatmaps, leaf infection severity %, weather spray alerts, "
+            "safe treatments, and downloadable PDF advisories."
         ),
         "btn_detect": "Detect Disease",
         "btn_guide": "Browse Disease Guide",
@@ -44,7 +45,9 @@ TRANSLATIONS: Dict[str, Dict[str, str]] = {
         "uploaded_img": "Uploaded Leaf Image",
         "gradcam_img": "AI Focus Heatmap (Grad-CAM)",
         "confidence_label": "Prediction Confidence",
+        "severity_area_label": "Estimated Symptomatic Leaf Area",
         "top_preds": "Top Model Predictions",
+        "sec_weather": "Weather & Spray Timing Advisory",
         "sec_disease_info": "Disease Information",
         "sec_symptoms": "Visible Symptoms",
         "sec_causes": "Causes & Spread",
@@ -55,6 +58,7 @@ TRANSLATIONS: Dict[str, Dict[str, str]] = {
         "sec_natural": "Natural & Organic Remedies",
         "sec_preventive": "Preventive Measures",
         "sec_watering": "Watering & Crop Care",
+        "sec_feedback": "Help Improve CropGuard AI",
         "history_title": "Field Scan History",
         "history_sub": "Review past leaf diagnoses, track crop health trends, and download PDF advisories.",
         "guide_title": "Crop Disease Guide",
@@ -69,7 +73,8 @@ TRANSLATIONS: Dict[str, Dict[str, str]] = {
         "hero_title": "फसल रोग पहचान और सलाह प्रणाली",
         "hero_desc": (
             "अपनी फसल को समय रहते बचाएं। हमारे CNN मॉडल से पौधों के रोग पहचानने के लिए "
-            "पत्ती की स्पष्ट फोटो अपलोड करें या कैमरे से लें, और लक्षण, उपचार, जैविक उपाय तथा बचाव की जानकारी पाएं।"
+            "पत्ती की स्पष्ट फोटो अपलोड करें या कैमरे से लें, और लक्षण, Grad-CAM हीटमैप, "
+            "संक्रमण प्रतिशत, मौसम छिड़काव सलाह तथा PDF रिपोर्ट पाएं।"
         ),
         "btn_detect": "रोग पहचानें",
         "btn_guide": "रोग मार्गदर्शिका देखें",
@@ -87,7 +92,9 @@ TRANSLATIONS: Dict[str, Dict[str, str]] = {
         "uploaded_img": "अपलोड की गई पत्ती की फोटो",
         "gradcam_img": "एआई फोकस हीटमैप (Grad-CAM)",
         "confidence_label": "मॉडल का विश्वास स्तर",
+        "severity_area_label": "अनुमानित संक्रमित पत्ती क्षेत्र",
         "top_preds": "शीर्ष संभावित परिणाम",
+        "sec_weather": "मौसम और छिड़काव समय सलाह",
         "sec_disease_info": "रोग की जानकारी",
         "sec_symptoms": "प्रमुख लक्षण",
         "sec_causes": "कारण और फैलाव",
@@ -98,6 +105,7 @@ TRANSLATIONS: Dict[str, Dict[str, str]] = {
         "sec_natural": "प्राकृतिक एवं जैविक उपाय",
         "sec_preventive": "रोकथाम के उपाय",
         "sec_watering": "सिंचाई और फसल देखभाल",
+        "sec_feedback": "मॉडल सुधार में मदद करें",
         "history_title": "खेत स्कैन इतिहास",
         "history_sub": "पिछली जांच रिपोर्ट देखें और PDF सलाह डाउनलोड करें।",
         "guide_title": "फसल रोग मार्गदर्शिका",
@@ -112,7 +120,8 @@ TRANSLATIONS: Dict[str, Dict[str, str]] = {
         "hero_title": "పంట వ్యాధి గుర్తింపు మరియు సలహా వ్యవస్థ",
         "hero_desc": (
             "మీ పంటను ముందుగానే రక్షించుకోండి. CNN మోడల్ ద్వారా వ్యాధులను గుర్తించడానికి "
-            "పంట ఆకు ఫోటోను అప్‌లోడ్ చేయండి లేదా కెమెరాతో తీయండి. లక్షణాలు, చికిత్స మరియు నివారణ సూచనలు పొందండి."
+            "పంట ఆకు ఫోటోను అప్‌లోడ్ చేయండి లేదా కెమెరాతో తీయండి. లక్షణాలు, Grad-CAM హీట్‌మ్యాప్, "
+            "వ్యాధి తీవ్రత శాతము, వాతావరణ స్ప్రే సూచనలు మరియు PDF నివేదిక పొందండి."
         ),
         "btn_detect": "వ్యాధిని గుర్తించండి",
         "btn_guide": "వ్యాధుల గైడ్ చూడండి",
@@ -130,7 +139,9 @@ TRANSLATIONS: Dict[str, Dict[str, str]] = {
         "uploaded_img": "అప్‌లోడ్ చేసిన ఆకు ఫోటో",
         "gradcam_img": "AI ఫోకస్ హీట్‌మ్యాప్ (Grad-CAM)",
         "confidence_label": "నిర్ధారణ విశ్వాసం",
+        "severity_area_label": "అంచనా వ్యాధి ఆకు విస్తీర్ణం",
         "top_preds": "ప్రధాన అంచనాలు",
+        "sec_weather": "వాతావరణం మరియు స్ప్రే సూచనలు",
         "sec_disease_info": "వ్యాధి సమాచారం",
         "sec_symptoms": "కనిపించే లక్షణాలు",
         "sec_causes": "కారణాలు మరియు వ్యాప్తి",
@@ -141,6 +152,7 @@ TRANSLATIONS: Dict[str, Dict[str, str]] = {
         "sec_natural": "సహజ మరియు సేంద్రీయ నివారణలు",
         "sec_preventive": "ముందస్తు నివారణ చర్యలు",
         "sec_watering": "నీటిపారుదల మరియు పంట సంరక్షణ",
+        "sec_feedback": "CropGuard AI మెరుగుపరచడానికి సహాయం చేయండి",
         "history_title": "పంట స్కాన్ చరిత్ర",
         "history_sub": "గత వ్యాధి నిర్ధారణలను చూడండి మరియు PDF నివేదికలను డౌన్‌లోడ్ చేయండి.",
         "guide_title": "పంట వ్యాధుల గైడ్",
@@ -156,7 +168,7 @@ TRANSLATIONS: Dict[str, Dict[str, str]] = {
         "hero_desc": (
             "Proteja su cosecha a tiempo. Suba o tome una foto clara de una hoja para identificar "
             "enfermedades con nuestra Red Neuronal Convolucional (CNN) y obtener síntomas, mapas de calor "
-            "Grad-CAM, tratamientos, remedios naturales y prevención."
+            "Grad-CAM, porcentaje de área afectada, alertas meteorológicas e informes PDF."
         ),
         "btn_detect": "Detectar Enfermedad",
         "btn_guide": "Ver Guía de Enfermedades",
@@ -174,7 +186,9 @@ TRANSLATIONS: Dict[str, Dict[str, str]] = {
         "uploaded_img": "Imagen de Hoja Subida",
         "gradcam_img": "Mapa de Calor IA (Grad-CAM)",
         "confidence_label": "Confianza de Predicción",
+        "severity_area_label": "Área Foliar Sintomática Estimada",
         "top_preds": "Principales Predicciones",
+        "sec_weather": "Clima y Momento de Fumigación",
         "sec_disease_info": "Información de la Enfermedad",
         "sec_symptoms": "Síntomas Visibles",
         "sec_causes": "Causas y Propagación",
@@ -185,6 +199,7 @@ TRANSLATIONS: Dict[str, Dict[str, str]] = {
         "sec_natural": "Remedios Naturales y Orgánicos",
         "sec_preventive": "Medidas Preventivas",
         "sec_watering": "Riego y Cuidado del Cultivo",
+        "sec_feedback": "Ayude a Mejorar CropGuard AI",
         "history_title": "Historial de Escaneos",
         "history_sub": "Revise diagnósticos anteriores y descargue informes PDF.",
         "guide_title": "Guía de Enfermedades",
@@ -192,9 +207,130 @@ TRANSLATIONS: Dict[str, Dict[str, str]] = {
     },
 }
 
+CROP_TRANSLATIONS: Dict[str, Dict[str, str]] = {
+    "hi": {
+        "Apple": "सेब",
+        "Blueberry": "ब्लूबेरी",
+        "Cherry": "चेरी",
+        "Corn (Maize)": "मक्का",
+        "Grape": "अंगूर",
+        "Orange (Citrus)": "संतरा (नींबू वर्गीय)",
+        "Peach": "आड़ू",
+        "Bell Pepper": "शिमला मिर्च",
+        "Potato": "आलू",
+        "Raspberry": "रास्पबेरी",
+        "Soybean": "सोयाबीन",
+        "Squash": "कद्दू / स्क्वैश",
+        "Strawberry": "स्ट्रॉबेरी",
+        "Tomato": "टमाटर",
+    },
+    "te": {
+        "Apple": "యాపిల్",
+        "Blueberry": "బ్లూబెర్రీ",
+        "Cherry": "చెర్రీ",
+        "Corn (Maize)": "మొక్కజొన్న",
+        "Grape": "ద్రాక్ష",
+        "Orange (Citrus)": "నారింజ",
+        "Peach": "పీచ్",
+        "Bell Pepper": "బెల్ పెప్పర్ (క్యాప్సికం)",
+        "Potato": "బంగాళదుంప",
+        "Raspberry": "రాస్ప్బెర్రీ",
+        "Soybean": "సోయాబీన్",
+        "Squash": "గుమ్మడి / స్క్వాష్",
+        "Strawberry": "స్ట్రాబెర్రీ",
+        "Tomato": "టమోటా",
+    },
+    "es": {
+        "Apple": "Manzana",
+        "Blueberry": "Arándano",
+        "Cherry": "Cereza",
+        "Corn (Maize)": "Maíz",
+        "Grape": "Uva",
+        "Orange (Citrus)": "Naranja (Cítrico)",
+        "Peach": "Durazno",
+        "Bell Pepper": "Pimiento",
+        "Potato": "Papa",
+        "Raspberry": "Frambuesa",
+        "Soybean": "Soja",
+        "Squash": "Calabaza",
+        "Strawberry": "Fresa",
+        "Tomato": "Tomate",
+    },
+}
+
+SEVERITY_TRANSLATIONS: Dict[str, Dict[str, str]] = {
+    "hi": {
+        "None (Healthy)": "स्वस्थ (कोई रोग नहीं)",
+        "Moderate": "मध्यम",
+        "High": "उच्च",
+        "Critical": "गंभीर (तुरंत कार्रवाई करें)",
+    },
+    "te": {
+        "None (Healthy)": "ఆరోగ్యంగా ఉంది",
+        "Moderate": "మధ్యస్థం",
+        "High": "ఎక్కువ",
+        "Critical": "తీవ్రమైనది (వెంటనే చర్య తీసుకోండి)",
+    },
+    "es": {
+        "None (Healthy)": "Saludable",
+        "Moderate": "Moderada",
+        "High": "Alta",
+        "Critical": "Crítica",
+    },
+}
+
+GUIDANCE_TEMPLATES: Dict[str, Dict[str, str]] = {
+    "hi": {
+        "healthy": (
+            "{crop} की पत्ती स्वस्थ दिखती है। किसी रासायनिक छिड़काव की आवश्यकता नहीं है—केवल जड़ों के पास सुबह सिंचाई करें और साप्ताहिक निगरानी जारी रखें।"
+        ),
+        "diseased": (
+            "{crop} में {disease} ({severity}) के संकेत मिले हैं। अधिक संक्रमित निचली पत्तियों को हटाएं, पत्तियों को गीला करने वाली सिंचाई बंद करें, और नीचे दिए गए उपचार व फफूंदनाशक/जैविक उपाय अपनाएं।"
+        ),
+    },
+    "te": {
+        "healthy": (
+            "{crop} ఆకు ఆరోగ్యంగా ఉంది. రసాయన మందులు అవసరం లేదు—ఉదయం వేళల్లో వేరు దగ్గర నీరు పోసి వారానికి ఒకసారి పంటను పరిశీలించండి."
+        ),
+        "diseased": (
+            "{crop} పంటలో {disease} ({severity}) లక్షణాలు గుర్తించబడ్డాయి. తీవ్రంగా దెబ్బతిన్న కింది ఆకులను తొలగించి, ఆకులపై నీరు చల్లకుండా ఉదయం వేరు వద్ద నీరు పోయండి మరియు క్రింది చికిత్సలు పాటించండి."
+        ),
+    },
+    "es": {
+        "healthy": (
+            "La hoja de {crop} se ve saludable. No se requieren pesticidas; mantenga el riego en la base por la mañana y realice revisiones semanales."
+        ),
+        "diseased": (
+            "Se detectaron signos de {disease} en {crop} (severidad: {severity}). Retire las hojas inferiores muy afectadas, evite mojar el follaje y aplique los tratamientos indicados."
+        ),
+    },
+}
+
 
 def get_translations(lang_code: str) -> Dict[str, str]:
-    """Return translation dict for lang_code, falling back cleanly to English."""
+    """Return UI translation dictionary for lang_code, falling back cleanly to English."""
     if lang_code in TRANSLATIONS:
         return TRANSLATIONS[lang_code]
     return TRANSLATIONS["en"]
+
+
+def localize_advisory(advisory: Dict[str, Any], lang_code: str) -> Dict[str, Any]:
+    """Return a copy of advisory enriched with localized crop, severity, and farmer action summary."""
+    localized = deepcopy(advisory)
+    crop_en = advisory.get("crop", "Crop")
+    sev_en = advisory.get("severity", "Moderate")
+
+    localized["localized_crop"] = CROP_TRANSLATIONS.get(lang_code, {}).get(crop_en, crop_en)
+    localized["localized_severity"] = SEVERITY_TRANSLATIONS.get(lang_code, {}).get(sev_en, sev_en)
+
+    if lang_code in GUIDANCE_TEMPLATES:
+        tpl_key = "healthy" if advisory.get("is_healthy") else "diseased"
+        localized["localized_action_note"] = GUIDANCE_TEMPLATES[lang_code][tpl_key].format(
+            crop=localized["localized_crop"],
+            disease=advisory.get("disease_name", ""),
+            severity=localized["localized_severity"],
+        )
+    else:
+        localized["localized_action_note"] = ""
+
+    return localized

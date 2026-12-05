@@ -140,6 +140,37 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 
+  // Optional GPS coordinates for weather spray alert
+  const useGpsBtn = document.getElementById("useGpsBtn");
+  const gpsStatusText = document.getElementById("gpsStatusText");
+  const latInput = document.getElementById("weatherLatInput");
+  const lonInput = document.getElementById("weatherLonInput");
+  const cityInput = document.getElementById("weatherCityInput");
+
+  if (useGpsBtn && navigator.geolocation) {
+    useGpsBtn.addEventListener("click", () => {
+      if (gpsStatusText) gpsStatusText.textContent = "Locating GPS coordinates...";
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          if (latInput) latInput.value = pos.coords.latitude.toFixed(4);
+          if (lonInput) lonInput.value = pos.coords.longitude.toFixed(4);
+          if (cityInput && !cityInput.value.trim()) {
+            cityInput.value = "GPS Field Location";
+          }
+          if (gpsStatusText) {
+            gpsStatusText.textContent = `GPS locked (${pos.coords.latitude.toFixed(3)}, ${pos.coords.longitude.toFixed(3)})`;
+          }
+        },
+        () => {
+          if (gpsStatusText) {
+            gpsStatusText.textContent = "GPS unavailable — you can enter your city name manually.";
+          }
+        },
+        { timeout: 6000 }
+      );
+    });
+  }
+
   if (clearPreviewBtn) {
     clearPreviewBtn.addEventListener("click", clearPreview);
   }

@@ -1,9 +1,9 @@
 """
-SQLite Scan History & Field Log storage for CropGuard AI.
+SQLite Scan History, Field Log, and Farmer Feedback storage for CropGuard AI.
 
 Stores completed crop leaf diagnoses locally in `instance/cropguard.db`
-so farmers can review past scans, track field health trends, and export
-PDF advisory reports.
+so farmers can review past scans, submit accuracy feedback, track field health
+trends, and export PDF advisory reports.
 """
 
 import json
@@ -25,7 +25,7 @@ def _get_conn(db_path: Path = DB_PATH) -> sqlite3.Connection:
 
 
 def init_db(db_path: Path = DB_PATH) -> None:
-    """Create the scans table if it does not already exist."""
+    """Create the scans table and migrate new columns if needed."""
     with _get_conn(db_path) as conn:
         conn.execute(
             """
@@ -44,10 +44,21 @@ def init_db(db_path: Path = DB_PATH) -> None:
                 is_uncertain INTEGER NOT NULL,
                 leaf_likelihood REAL NOT NULL,
                 top_predictions_json TEXT NOT NULL,
-                image_meta_json TEXT NOT NULL
+                image_meta_json TEXT NOT NULL,
+                feedback_accurate INTEGER,
+                corrected_label TEXT
             )
             """
         )
+        # Lightweight forward migration for existing databases
+        existing_cols = {
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(scans)").fetchall()
+        }
+        if "feedback_accurate" not in existing_cols:
+            conn.execute("ALTER TABLE scans ADD COLUMN feedback_accurate INTEGER")
+        if "corrected_label" not in existing_cols:
+            conn.execute("ALTER TABLE scans ADD COLUMN corrected_label TEXT")
         conn.commit()
 
 
@@ -84,6 +95,27 @@ def save_scan(record: Dict[str, Any], db_path: Path = DB_PATH) -> int:
         )
         conn.commit()
         return int(cur.lastrowid)
+
+
+def save_feedback(
+    scan_id: int,
+    is_accurate: bool,
+    corrected_label: str = "",
+    db_path: Path = DB_PATH,
+) -> bool:
+    """Record farmer feedback (accurate or corrected class label) for a scan."""
+    init_db(db_path)
+    with _get_conn(db_path) as conn:
+        cur = conn.execute(
+            """
+            UPDATE scans
+            SET feedback_accurate = ?, corrected_label = ?
+            WHERE id = ?
+            """,
+            (1 if is_accurate else 0, corrected_label.strip(), scan_id),
+        )
+        conn.commit()
+        return cur.rowcount > 0
 
 
 def _row_to_dict(row: sqlite3.Row) -> Dict[str, Any]:
@@ -143,7 +175,8 @@ def get_scan_stats(db_path: Path = DB_PATH) -> Dict[str, int]:
                 COUNT(*) AS total,
                 SUM(CASE WHEN is_healthy = 1 THEN 1 ELSE 0 END) AS healthy,
                 SUM(CASE WHEN is_healthy = 0 AND is_uncertain = 0 THEN 1 ELSE 0 END) AS diseased,
-                SUM(CASE WHEN is_uncertain = 1 THEN 1 ELSE 0 END) AS uncertain
+                SUM(CASE WHEN is_uncertain = 1 THEN 1 ELSE 0 END) AS uncertain,
+                SUM(CASE WHEN feedback_accurate IS NOT NULL THEN 1 ELSE 0 END) AS feedback_count
             FROM scans
             """
         ).fetchone()
@@ -152,6 +185,7 @@ def get_scan_stats(db_path: Path = DB_PATH) -> Dict[str, int]:
         "healthy": int(row["healthy"] or 0),
         "diseased": int(row["diseased"] or 0),
         "uncertain": int(row["uncertain"] or 0),
+        "feedback_count": int(row["feedback_count"] or 0),
     }
 
 

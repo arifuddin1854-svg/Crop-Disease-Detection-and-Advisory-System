@@ -38,12 +38,12 @@
               <div>
                 <div class="d-flex justify-content-between align-items-center mb-2">
                   <span class="badge bg-success-subtle text-success border border-success-subtle">
-                    {{ entry.crop }}
+                    {{ entry.localized_crop or entry.crop }}
                   </span>
                   {% if entry.is_healthy %}
-                    <span class="badge bg-success">Healthy</span>
+                    <span class="badge bg-success">{{ entry.localized_severity or 'Healthy' }}</span>
                   {% else %}
-                    <span class="badge bg-secondary-subtle text-dark">{{ entry.severity }}</span>
+                    <span class="badge bg-secondary-subtle text-dark">{{ entry.localized_severity or entry.severity }}</span>
                   {% endif %}
                 </div>
                 <h5 class="fw-bold text-dark mb-1">{{ entry.disease_name }}</h5>

@@ -18,6 +18,7 @@
         </a>
         {% if scans %}
           <form action="{{ url_for('clear_all_history') }}" method="POST" onsubmit="return confirm('Clear all saved scan history?');">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
             <button type="submit" class="btn btn-outline-danger">
               <i class="bi bi-trash me-1"></i>Clear All
             </button>
@@ -64,6 +65,7 @@
                 <th>Crop &amp; Diagnosis</th>
                 <th>Confidence</th>
                 <th>Status</th>
+                <th>Feedback</th>
                 <th>Date</th>
                 <th class="text-end">Actions</th>
               </tr>
@@ -95,6 +97,15 @@
                       <span class="badge bg-danger-subtle text-danger border border-danger-subtle">{{ scan.severity }}</span>
                     {% endif %}
                   </td>
+                  <td class="small">
+                    {% if scan.feedback_accurate == 1 %}
+                      <span class="text-success"><i class="bi bi-check-circle me-1"></i>Accurate</span>
+                    {% elif scan.feedback_accurate == 0 %}
+                      <span class="text-warning-emphasis"><i class="bi bi-flag me-1"></i>Mismatch</span>
+                    {% else %}
+                      <span class="text-muted">—</span>
+                    {% endif %}
+                  </td>
                   <td class="small text-muted">{{ scan.created_at }}</td>
                   <td class="text-end">
                     <div class="btn-group btn-group-sm">
@@ -105,6 +116,7 @@
                         <i class="bi bi-file-earmark-pdf"></i>
                       </a>
                       <form action="{{ url_for('remove_scan', scan_id=scan.id) }}" method="POST" class="d-inline">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
                         <button type="submit" class="btn btn-outline-danger" title="Delete">
                           <i class="bi bi-trash"></i>
                         </button>
