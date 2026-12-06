@@ -1,0 +1,21 @@
+services:
+  cropguard:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: cropguard-ai
+    ports:
+      - "5000:5000"
+    environment:
+      - FLASK_SECRET_KEY=${FLASK_SECRET_KEY:-change-me-in-production}
+      - INFERENCE_BACKEND=${INFERENCE_BACKEND:-auto}
+      - UPLOAD_RETENTION_HOURS=${UPLOAD_RETENTION_HOURS:-24}
+      - TF_ENABLE_ONEDNN_OPTS=0
+    volumes:
+      - cropguard_uploads:/app/static/uploads
+      - cropguard_db:/app/instance
+    restart: unless-stopped
+
+volumes:
+  cropguard_uploads:
+  cropguard_db:

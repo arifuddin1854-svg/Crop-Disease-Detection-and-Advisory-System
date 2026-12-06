@@ -60,6 +60,24 @@ Evaluated on **1,658** held-out validation images across **all 38 PlantVillage c
 - **Keras `.h5` Size**: `17.98 MB`
 - **Quantized `.tflite` Size**: `2.68 MB`
 
+## Docker & Docker Compose Deployment
+
+The repository includes a production `Dockerfile` (non-root user, `DejaVu` fonts for Unicode PDFs, `/health` probe, and Waitress WSGI) and `docker-compose.yml` with persistent volumes for `static/uploads/` and SQLite `instance/`:
+
+```bash
+# Optional: configure secrets via .env
+cp .env.example .env
+
+# Build and start in detached mode
+docker compose up --build -d
+
+# Or build and run directly with Docker CLI
+docker build -t cropguard-ai .
+docker run -d -p 5000:5000 -e FLASK_SECRET_KEY=your-secret-key --name cropguard-ai cropguard-ai
+```
+
+Verify container health at **http://127.0.0.1:5000/health**.
+
 ## Running Locally in VS Code
 
 1. Create and activate virtual environment:

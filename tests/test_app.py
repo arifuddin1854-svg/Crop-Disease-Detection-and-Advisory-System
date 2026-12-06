@@ -91,6 +91,10 @@ def test_leaf_likelihood_severity_and_segmentation():
 
 
 def test_pages_pwa_and_i18n(client):
+    resp_health = client.get("/health")
+    assert resp_health.status_code == 200
+    assert resp_health.get_json()["status"] == "ok"
+
     for route in [
         "/",
         "/detect",

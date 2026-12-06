@@ -14,8 +14,9 @@ dataset/*
 static/uploads/*
 !static/uploads/.gitkeep
 
-# Local SQLite database
+# Local SQLite database & secrets
 instance/
+.env
 
 # IDE & OS files
 .vscode/

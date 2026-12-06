@@ -364,6 +364,19 @@ def set_language(lang_code: str):
     return redirect(next_url)
 
 
+@app.route("/health")
+def health():
+    """Lightweight JSON healthcheck endpoint for Docker and cloud platforms."""
+    model_ready = MODEL_PATH.exists() or TFLITE_PATH.exists()
+    return jsonify(
+        {
+            "status": "ok" if model_ready else "degraded",
+            "model_ready": model_ready,
+            "tflite_ready": TFLITE_PATH.exists(),
+        }
+    ), (200 if model_ready else 503)
+
+
 @app.route("/")
 def home():
     """Render the agricultural home page."""
