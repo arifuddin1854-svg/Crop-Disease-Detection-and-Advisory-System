@@ -75,7 +75,7 @@
                 <tr>
                   <td style="width: 72px;">
                     <img
-                      src="{{ url_for('static', filename='uploads/' + scan.image_filename) }}"
+                      src="{{ url_for('uploaded_file', filename=scan.image_filename) }}"
                       alt="{{ scan.disease_name }}"
                       class="rounded border"
                       style="width: 54px; height: 54px; object-fit: cover;"

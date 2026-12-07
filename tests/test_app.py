@@ -90,6 +90,20 @@ def test_leaf_likelihood_severity_and_segmentation():
     assert segmented.shape == leaf_arr.shape
 
 
+def test_pillow_fallback_without_opencv(monkeypatch, tmp_path):
+    monkeypatch.setattr("image_utils.cv2", None)
+    leaf_arr = np.zeros((160, 160, 3), dtype=np.uint8)
+    leaf_arr[:120, :] = (50, 160, 50)
+    leaf_arr[120:, :] = (165, 120, 30)
+    img_path = tmp_path / "leaf.jpg"
+    Image.fromarray(leaf_arr).save(img_path)
+
+    batch, meta = validate_and_preprocess_image(img_path, remove_background=True)
+    assert batch.shape == (1, 160, 160, 3)
+    assert meta["leaf_likelihood"] >= 0.9
+    assert 15.0 <= meta["infected_pct"] <= 35.0
+
+
 def test_pages_pwa_and_i18n(client):
     resp_health = client.get("/health")
     assert resp_health.status_code == 200

@@ -7,13 +7,15 @@ trends, and export PDF advisory reports.
 """
 
 import json
+import os
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 BASE_DIR = Path(__file__).resolve().parent
-INSTANCE_DIR = BASE_DIR / "instance"
+IS_VERCEL = bool(os.environ.get("VERCEL"))
+INSTANCE_DIR = Path("/tmp") if IS_VERCEL else (BASE_DIR / "instance")
 DB_PATH = INSTANCE_DIR / "cropguard.db"
 
 

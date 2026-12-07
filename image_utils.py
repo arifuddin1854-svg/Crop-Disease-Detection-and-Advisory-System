@@ -1,15 +1,26 @@
 """
 Image validation, preprocessing, leaf-likelihood estimation, infected leaf area
 severity analysis, optional background removal, and Grad-CAM explainability.
+
+Uses OpenCV + Pillow + TensorFlow locally/in Docker, with clean Pillow/NumPy
+fallbacks when deployed to size-constrained serverless environments (e.g., Vercel).
 """
 
 from pathlib import Path
-from typing import Dict, Optional, Tuple
+from typing import Any, Dict, Optional, Tuple
 
-import cv2
 import numpy as np
-import tensorflow as tf
 from PIL import Image, UnidentifiedImageError
+
+try:
+    import cv2
+except ImportError:
+    cv2 = None
+
+try:
+    import tensorflow as tf
+except ImportError:
+    tf = None
 
 ALLOWED_EXTENSIONS = {"jpg", "jpeg", "png"}
 
@@ -22,14 +33,36 @@ def is_allowed_filename(filename: str) -> bool:
     return ext in ALLOWED_EXTENSIONS
 
 
+def _resize_rgb(rgb_array: np.ndarray, size: Tuple[int, int]) -> np.ndarray:
+    """Resize an RGB numpy array using OpenCV INTER_AREA or Pillow fallback."""
+    if cv2 is not None:
+        return cv2.resize(rgb_array, size, interpolation=cv2.INTER_AREA)
+    resample = getattr(Image, "Resampling", Image).BILINEAR
+    return np.array(Image.fromarray(rgb_array).resize(size, resample=resample))
+
+
+def _rgb_to_gray(rgb_array: np.ndarray) -> np.ndarray:
+    """Convert RGB numpy array to grayscale."""
+    if cv2 is not None:
+        return cv2.cvtColor(rgb_array, cv2.COLOR_RGB2GRAY)
+    return np.array(Image.fromarray(rgb_array).convert("L"))
+
+
+def _rgb_to_hsv_cv_scale(rgb_array: np.ndarray) -> np.ndarray:
+    """Convert RGB array to HSV with OpenCV scale (H: 0..179, S: 0..255, V: 0..255)."""
+    if cv2 is not None:
+        return cv2.cvtColor(rgb_array, cv2.COLOR_RGB2HSV)
+    hsv = np.array(Image.fromarray(rgb_array).convert("HSV"), dtype=np.float32)
+    hsv[:, :, 0] = hsv[:, :, 0] * (179.0 / 255.0)
+    return hsv.astype(np.uint8)
+
+
 def _plant_masks_hsv(rgb_array: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
     """Compute boolean masks for healthy green tissue and symptomatic lesion tissue."""
-    hsv = cv2.cvtColor(rgb_array, cv2.COLOR_RGB2HSV)
+    hsv = _rgb_to_hsv_cv_scale(rgb_array)
     h, s, v = hsv[:, :, 0], hsv[:, :, 1], hsv[:, :, 2]
 
-    # Healthy chlorophyll greens
     healthy_mask = (h >= 28) & (h <= 95) & (s >= 28) & (v >= 25)
-    # Chlorosis (yellow), rust/blight (orange/brown), and dark necrotic spots on foliage
     lesion_mask = (
         ((h >= 6) & (h < 28) & (s >= 35) & (v >= 25))
         | ((h >= 0) & (h < 6) & (s >= 45) & (v >= 25) & (v <= 190))
@@ -42,7 +75,7 @@ def estimate_leaf_likelihood(rgb_array: np.ndarray) -> float:
     Estimate the fraction-based likelihood [0.0, 1.0] that an image contains
     plant foliage (healthy greens, yellowing chlorosis, or brown/rust lesions).
     """
-    resized = cv2.resize(rgb_array, (160, 160), interpolation=cv2.INTER_AREA)
+    resized = _resize_rgb(rgb_array, (160, 160))
     healthy_mask, lesion_mask = _plant_masks_hsv(resized)
     plant_ratio = float(np.mean(healthy_mask | lesion_mask))
     return round(min(1.0, plant_ratio / 0.20), 3)
@@ -51,15 +84,15 @@ def estimate_leaf_likelihood(rgb_array: np.ndarray) -> float:
 def analyze_leaf_severity(rgb_array: np.ndarray) -> Dict[str, object]:
     """
     Estimate the approximate percentage of leaf surface area showing disease
-    lesions/chlorosis vs. healthy green tissue using OpenCV HSV segmentation.
+    lesions/chlorosis vs. healthy green tissue using HSV segmentation.
     """
-    resized = cv2.resize(rgb_array, (224, 224), interpolation=cv2.INTER_AREA)
+    resized = _resize_rgb(rgb_array, (224, 224))
     healthy_mask, lesion_mask = _plant_masks_hsv(resized)
     leaf_mask = (healthy_mask | lesion_mask).astype(np.uint8)
 
-    # Morphological closing fills tiny interior spot holes in the leaf mask
-    kernel = np.ones((5, 5), np.uint8)
-    leaf_mask = cv2.morphologyEx(leaf_mask, cv2.MORPH_CLOSE, kernel)
+    if cv2 is not None:
+        kernel = np.ones((5, 5), np.uint8)
+        leaf_mask = cv2.morphologyEx(leaf_mask, cv2.MORPH_CLOSE, kernel)
 
     leaf_pixels = int(np.sum(leaf_mask > 0))
     total_pixels = int(leaf_mask.size)
@@ -97,51 +130,54 @@ def analyze_leaf_severity(rgb_array: np.ndarray) -> Dict[str, object]:
 def segment_leaf_background(rgb_array: np.ndarray) -> np.ndarray:
     """
     Isolate the foreground leaf region from cluttered outdoor backgrounds using
-    HSV foliage masks + GrabCut refinement, placing it on a neutral gray canvas.
+    HSV foliage masks + GrabCut refinement (when OpenCV is available).
     """
     h, w = rgb_array.shape[:2]
     scale = 256.0 / max(h, w)
     small_w = max(64, int(w * scale))
     small_h = max(64, int(h * scale))
-    small_rgb = cv2.resize(rgb_array, (small_w, small_h), interpolation=cv2.INTER_AREA)
+    small_rgb = _resize_rgb(rgb_array, (small_w, small_h))
 
     healthy_mask, lesion_mask = _plant_masks_hsv(small_rgb)
     fg_seed = healthy_mask | lesion_mask
     if float(np.mean(fg_seed)) < 0.05:
         return rgb_array
 
-    # Build GrabCut initialization mask
-    gc_mask = np.full((small_h, small_w), cv2.GC_PR_BGD, dtype=np.uint8)
-    gc_mask[fg_seed] = cv2.GC_PR_FGD
+    if cv2 is not None:
+        gc_mask = np.full((small_h, small_w), cv2.GC_PR_BGD, dtype=np.uint8)
+        gc_mask[fg_seed] = cv2.GC_PR_FGD
+        kernel = np.ones((5, 5), np.uint8)
+        eroded = cv2.erode(fg_seed.astype(np.uint8), kernel, iterations=1)
+        gc_mask[eroded > 0] = cv2.GC_FGD
 
-    # Dilated core is probable foreground; border margin is probable background
-    kernel = np.ones((5, 5), np.uint8)
-    eroded = cv2.erode(fg_seed.astype(np.uint8), kernel, iterations=1)
-    gc_mask[eroded > 0] = cv2.GC_FGD
+        bgd_model = np.zeros((1, 65), np.float64)
+        fgd_model = np.zeros((1, 65), np.float64)
+        try:
+            cv2.grabCut(
+                cv2.cvtColor(small_rgb, cv2.COLOR_RGB2BGR),
+                gc_mask,
+                None,
+                bgd_model,
+                fgd_model,
+                2,
+                cv2.GC_INIT_WITH_MASK,
+            )
+            fg_binary = np.where(
+                (gc_mask == cv2.GC_FGD) | (gc_mask == cv2.GC_PR_FGD), 1, 0
+            ).astype(np.uint8)
+        except cv2.error:
+            fg_binary = fg_seed.astype(np.uint8)
 
-    bgd_model = np.zeros((1, 65), np.float64)
-    fgd_model = np.zeros((1, 65), np.float64)
-    try:
-        cv2.grabCut(
-            cv2.cvtColor(small_rgb, cv2.COLOR_RGB2BGR),
-            gc_mask,
-            None,
-            bgd_model,
-            fgd_model,
-            2,
-            cv2.GC_INIT_WITH_MASK,
-        )
-        fg_binary = np.where(
-            (gc_mask == cv2.GC_FGD) | (gc_mask == cv2.GC_PR_FGD), 1, 0
-        ).astype(np.uint8)
-    except cv2.error:
-        fg_binary = fg_seed.astype(np.uint8)
+        if float(np.mean(fg_binary)) < 0.05:
+            return rgb_array
 
-    # Keep original if segmentation stripped almost everything
-    if float(np.mean(fg_binary)) < 0.05:
-        return rgb_array
+        fg_full = cv2.resize(fg_binary, (w, h), interpolation=cv2.INTER_NEAREST)
+    else:
+        full_healthy, full_lesion = _plant_masks_hsv(rgb_array)
+        fg_full = (full_healthy | full_lesion).astype(np.uint8)
+        if float(np.mean(fg_full)) < 0.05:
+            return rgb_array
 
-    fg_full = cv2.resize(fg_binary, (w, h), interpolation=cv2.INTER_NEAREST)
     fg_full_3c = np.repeat(fg_full[:, :, np.newaxis], 3, axis=2)
     neutral_bg = np.full_like(rgb_array, 165, dtype=np.uint8)
     return np.where(fg_full_3c == 1, rgb_array, neutral_bg)
@@ -183,8 +219,8 @@ def validate_and_preprocess_image(
             "Please upload a clearer leaf image (at least 64x64 pixels)."
         )
 
-    gray = cv2.cvtColor(rgb_array, cv2.COLOR_RGB2GRAY)
-    if float(np.std(gray)) < 5.0:
+    # Reject blank / uniform-color images across all RGB channels
+    if float(np.max(np.std(rgb_array, axis=(0, 1)))) < 5.0:
         raise ValueError(
             "The uploaded image appears blank or uniform. "
             "Please upload a clear photograph of a crop leaf."
@@ -194,7 +230,7 @@ def validate_and_preprocess_image(
     severity_stats = analyze_leaf_severity(rgb_array)
 
     model_rgb = segment_leaf_background(rgb_array) if remove_background else rgb_array
-    resized = cv2.resize(model_rgb, img_size, interpolation=cv2.INTER_AREA)
+    resized = _resize_rgb(model_rgb, img_size)
     float_img = resized.astype(np.float32)
 
     if preprocess_mode == "mobilenet_v2":
@@ -215,7 +251,7 @@ def validate_and_preprocess_image(
 
 
 def generate_gradcam_overlay(
-    model: tf.keras.Model,
+    model: Any,
     batch_array: np.ndarray,
     original_image_path: Path,
     output_path: Path,
@@ -224,7 +260,11 @@ def generate_gradcam_overlay(
     """
     Generate a Grad-CAM heatmap overlay highlighting leaf regions that contributed
     most strongly to the predicted class, and save it to output_path.
+    Requires full TensorFlow and OpenCV (skipped gracefully on TFLite-only hosts).
     """
+    if tf is None or cv2 is None or model is None:
+        return None
+
     try:
         img_tensor = tf.convert_to_tensor(batch_array, dtype=tf.float32)
 

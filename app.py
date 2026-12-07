@@ -11,6 +11,7 @@ Features:
 - Unicode PDF advisory reports, PWA support, CSRF protection, and rate limiting
 """
 
+import base64
 import json
 import math
 import os
@@ -21,7 +22,6 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
-import tensorflow as tf
 from flask import (
     Flask,
     Response,
@@ -30,6 +30,7 @@ from flask import (
     redirect,
     render_template,
     request,
+    send_from_directory,
     session,
     url_for,
 )
@@ -37,6 +38,19 @@ from flask_limiter import Limiter
 from flask_limiter.util import get_remote_address
 from flask_wtf.csrf import CSRFProtect
 from werkzeug.utils import secure_filename
+
+try:
+    import tensorflow as tf
+except ImportError:
+    tf = None
+
+try:
+    from ai_edge_litert.interpreter import Interpreter as LiteInterpreter
+except ImportError:
+    try:
+        from tflite_runtime.interpreter import Interpreter as LiteInterpreter
+    except ImportError:
+        LiteInterpreter = tf.lite.Interpreter if tf is not None else None
 
 from database import (
     clear_scans,
@@ -65,7 +79,10 @@ from translations import (
 from weather_service import fetch_weather_advisory
 
 BASE_DIR = Path(__file__).resolve().parent
-UPLOAD_FOLDER = BASE_DIR / "static" / "uploads"
+IS_VERCEL = bool(os.environ.get("VERCEL"))
+UPLOAD_FOLDER = (
+    Path("/tmp/cropguard_uploads") if IS_VERCEL else (BASE_DIR / "static" / "uploads")
+)
 SAMPLES_FOLDER = BASE_DIR / "static" / "samples"
 MODEL_DIR = BASE_DIR / "model"
 MODEL_PATH = MODEL_DIR / "crop_disease_model.h5"
@@ -98,8 +115,8 @@ UPLOAD_FOLDER.mkdir(parents=True, exist_ok=True)
 SAMPLES_FOLDER.mkdir(parents=True, exist_ok=True)
 init_db()
 
-_cached_keras_model: Optional[tf.keras.Model] = None
-_cached_tflite_interpreter: Optional[tf.lite.Interpreter] = None
+_cached_keras_model: Optional[Any] = None
+_cached_tflite_interpreter: Optional[Any] = None
 _cached_classes: Optional[List[str]] = None
 _cached_metadata: Optional[Dict[str, Any]] = None
 
@@ -146,25 +163,30 @@ def _load_classes_and_meta() -> Tuple[List[str], Dict[str, Any]]:
     return _cached_classes, _cached_metadata
 
 
-def load_keras_model() -> Optional[tf.keras.Model]:
+def load_keras_model() -> Optional[Any]:
     """Lazily load Keras .h5 model (used for Keras inference and Grad-CAM heatmaps)."""
     global _cached_keras_model
+    if tf is None:
+        return None
     if _cached_keras_model is not None:
         return _cached_keras_model
     if not MODEL_PATH.exists():
         return None
-    _cached_keras_model = tf.keras.models.load_model(str(MODEL_PATH))
+    try:
+        _cached_keras_model = tf.keras.models.load_model(str(MODEL_PATH))
+    except Exception:
+        return None
     return _cached_keras_model
 
 
-def load_tflite_interpreter() -> Optional[tf.lite.Interpreter]:
-    """Lazily load quantized TensorFlow Lite interpreter for lightweight inference."""
+def load_tflite_interpreter() -> Optional[Any]:
+    """Lazily load quantized TFLite interpreter via ai-edge-litert, tflite-runtime, or TF."""
     global _cached_tflite_interpreter
     if _cached_tflite_interpreter is not None:
         return _cached_tflite_interpreter
-    if not TFLITE_PATH.exists():
+    if not TFLITE_PATH.exists() or LiteInterpreter is None:
         return None
-    interpreter = tf.lite.Interpreter(model_path=str(TFLITE_PATH))
+    interpreter = LiteInterpreter(model_path=str(TFLITE_PATH))
     interpreter.allocate_tensors()
     _cached_tflite_interpreter = interpreter
     return _cached_tflite_interpreter
@@ -324,17 +346,20 @@ def run_disease_prediction(
     )
 
     gradcam_generated = False
-    if gradcam_path is not None:
-        keras_model = load_keras_model()
-        if keras_model is not None:
-            generated = generate_gradcam_overlay(
-                model=keras_model,
-                batch_array=batch_array,
-                original_image_path=image_path,
-                output_path=gradcam_path,
-                class_index=top_idx,
-            )
-            gradcam_generated = generated is not None
+    if gradcam_path is not None and not leaf_warning:
+        try:
+            keras_model = load_keras_model()
+            if keras_model is not None:
+                generated = generate_gradcam_overlay(
+                    model=keras_model,
+                    batch_array=batch_array,
+                    original_image_path=image_path,
+                    output_path=gradcam_path,
+                    class_index=top_idx,
+                )
+                gradcam_generated = generated is not None
+        except Exception:
+            gradcam_generated = False
 
     advisory = localize_advisory(get_disease_advisory(top_class), lang)
 
@@ -362,6 +387,12 @@ def set_language(lang_code: str):
         session["lang"] = lang_code
     next_url = request.referrer or url_for("home")
     return redirect(next_url)
+
+
+@app.route("/uploads/<path:filename>")
+def uploaded_file(filename: str):
+    """Serve uploaded leaf images and Grad-CAM overlays from local or serverless /tmp storage."""
+    return send_from_directory(str(UPLOAD_FOLDER), filename)
 
 
 @app.route("/health")
@@ -518,9 +549,16 @@ def predict():
         }
     )
 
-    image_url = url_for("static", filename=f"uploads/{saved_filename}")
+    if IS_VERCEL:
+        ext = saved_path.suffix.lower().lstrip(".")
+        mime = "image/png" if ext == "png" else "image/jpeg"
+        b64_img = base64.b64encode(saved_path.read_bytes()).decode("ascii")
+        image_url = f"data:{mime};base64,{b64_img}"
+    else:
+        image_url = url_for("uploaded_file", filename=saved_filename)
+
     gradcam_url = (
-        url_for("static", filename=f"uploads/{actual_gradcam}")
+        url_for("uploaded_file", filename=actual_gradcam)
         if actual_gradcam
         else None
     )
@@ -571,9 +609,9 @@ def view_scan(scan_id: int):
         "image_meta": scan["image_meta"],
         "advisory": advisory,
     }
-    image_url = url_for("static", filename=f"uploads/{scan['image_filename']}")
+    image_url = url_for("uploaded_file", filename=scan["image_filename"])
     gradcam_url = (
-        url_for("static", filename=f"uploads/{scan['gradcam_filename']}")
+        url_for("uploaded_file", filename=scan["gradcam_filename"])
         if scan.get("gradcam_filename")
         else None
     )
@@ -711,9 +749,9 @@ def api_predict():
 
     return jsonify(
         {
-            "image_url": url_for("static", filename=f"uploads/{unique_name}"),
+            "image_url": url_for("uploaded_file", filename=unique_name),
             "gradcam_url": (
-                url_for("static", filename=f"uploads/{gradcam_name}")
+                url_for("uploaded_file", filename=gradcam_name)
                 if result["gradcam_generated"]
                 else None
             ),
